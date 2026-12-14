@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"strings"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -95,14 +94,17 @@ func collectFiles(pass *analysis.Pass, opts Options) *collection {
 	for i, r := range namespace.Resolve(declared) {
 		c.files[i].core, c.files[i].ns = r.Core, r.Name
 	}
-	seen := make(map[string]bool)
+	seen, seenWithTests := make(map[string]bool), make(map[string]bool)
 	for _, fi := range c.files {
-		if strings.HasSuffix(fi.path, "_test.go") || !fi.declaresSomething() {
+		if !fi.declaresSomething() {
 			continue
 		}
-		seen[fi.key()] = true
+		seenWithTests[fi.key()] = true
+		if !fi.isTest() {
+			seen[fi.key()] = true
+		}
 	}
-	c.namespaces = len(seen)
+	c.namespaces, c.namespacesWithTests = len(seen), len(seenWithTests)
 	// Nothing was read, and the nearest config that states an only is the
 	// reason. Its only matched files that an only above it removed.
 	if len(kept) == 0 && cancelled > 0 && considered > 0 {

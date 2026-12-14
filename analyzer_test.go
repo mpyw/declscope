@@ -158,6 +158,26 @@ func TestSingleNamespace(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), declscope.Analyzer, "singlens")
 }
 
+// TestQualifyTestNamespaces checks how ondemand counts namespaces for test
+// files. A non-test declaration counts the non-test files alone, so user.go is
+// asked nothing beside helpers_test.go. A test declaration counts the test
+// files too, so user_test.go and helpers_test.go are asked.
+func TestQualifyTestNamespaces(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), declscope.Analyzer, "qualifytestns")
+}
+
+// TestQualifyTestSubject checks that a test file joining its subject adds no
+// namespace, so a package of user.go and user_test.go is asked nothing.
+func TestQualifyTestSubject(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), declscope.Analyzer, "qualifytestsubject")
+}
+
+// TestQualifyExternalTest checks that ondemand reaches an external test
+// package, which holds only _test.go files, once those form two namespaces.
+func TestQualifyExternalTest(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), declscope.Analyzer, "qualifyxtest")
+}
+
 // TestQualifyInflections checks the two inflections whose spelling leaves the
 // namespace behind: a final e dropped before -ing (store → storing) and a
 // final y turned to i (apply → applied). Only forms generated from the
