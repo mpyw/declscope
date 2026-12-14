@@ -1,4 +1,5 @@
-# Highlight golden files as the language they hold.
+# Highlight golden and input files as the language they hold.
 *.go.golden linguist-language=Go
+*.go.in linguist-language=Go
 *.json.golden linguist-language=JSON
 *.md.golden linguist-language=Markdown
