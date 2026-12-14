@@ -58,6 +58,11 @@ type fileInfo struct {
 	core bool
 }
 
+// isTest reports whether the file is a _test.go file, by the go/build rule.
+func (f *fileInfo) isTest() bool {
+	return strings.HasSuffix(f.path, "_test.go")
+}
+
 // key identifies the namespace for comparison.
 //
 // The core namespace has no name, and every core file shares it, so they share
@@ -203,7 +208,7 @@ func (t *target) namedByToolchain(pkg *types.Package) bool {
 	if name == "main" && pkg.Name() == "main" {
 		return true
 	}
-	if !strings.HasSuffix(t.file.path, "_test.go") {
+	if !t.file.isTest() {
 		return false
 	}
 	return slices.ContainsFunc([]string{"Test", "Benchmark", "Fuzz", "Example"}, func(prefix string) bool {
@@ -332,7 +337,13 @@ type collection struct {
 
 	// namespaces is how many distinct namespaces the package's non-test files
 	// declare, which is how many boundaries there are to enforce.
-	namespaces int
+	// namespacesWithTests counts the _test.go files of the pass too. The
+	// naming rule reads the first for a non-test declaration, so that a test
+	// file never decides what production code is asked, and the second for a
+	// test declaration, so that an external test package, which holds only
+	// _test.go files, is asked anything at all. See namespacesForFinding.
+	namespaces          int
+	namespacesWithTests int
 
 	// literalNames maps a field to the type names of the package scope an
 	// unkeyed literal can fill it through. mayCrossUnseen fills it on first

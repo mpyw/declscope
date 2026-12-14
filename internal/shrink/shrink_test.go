@@ -23,7 +23,7 @@ import (
 // report must match a want on its line, and every want must be matched, the
 // way analysistest checks a package.
 
-var wantComment = regexp.MustCompile(`// want: (.*)$`)
+var shrinkWantComment = regexp.MustCompile(`// want: (.*)$`)
 
 // shrinkWants reads every want comment of the module, keyed by file:line.
 func shrinkWants(t *testing.T, dir string) map[string]*regexp.Regexp {
@@ -38,7 +38,7 @@ func shrinkWants(t *testing.T, dir string) map[string]*regexp.Regexp {
 			return err
 		}
 		for i, text := range strings.Split(string(src), "\n") {
-			if m := wantComment.FindStringSubmatch(text); m != nil {
+			if m := shrinkWantComment.FindStringSubmatch(text); m != nil {
 				wants[path+":"+strconv.Itoa(i+1)] = regexp.MustCompile(m[1])
 			}
 		}

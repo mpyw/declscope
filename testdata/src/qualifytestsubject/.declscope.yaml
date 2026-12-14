@@ -1,0 +1,5 @@
+# The naming rule is off by default. This package asserts what ondemand asks
+# of test files.
+rules:
+  naming:
+    qualify: ondemand

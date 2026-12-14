@@ -157,7 +157,7 @@ The three compose. `depguard` keeps the package graph honest, declscope keeps ea
 
 | Method | Command | Needs |
 | --- | --- | --- |
-| **[mise](https://mise.jdx.dev/)** *(recommended)* | `mise use "github:mpyw/declscope@0.26.0"` | Nothing. Installs the prebuilt binary |
+| **[mise](https://mise.jdx.dev/)** *(recommended)* | `mise use "github:mpyw/declscope@0.27.0"` | Nothing. Installs the prebuilt binary |
 | `go tool` | `go get -tool github.com/mpyw/declscope/cmd/declscope@latest` | Go 1.27+ |
 | `go install` | `go install github.com/mpyw/declscope/cmd/declscope@latest` | Go 1.27+ |
 | Release archive | See below | Nothing |
@@ -173,7 +173,7 @@ declscope ./...
 
 ```toml
 [tools]
-"github:mpyw/declscope" = "0.26.0"
+"github:mpyw/declscope" = "0.27.0"
 ```
 
 As a tool dependency in `go.mod`:
@@ -207,7 +207,7 @@ go run github.com/mpyw/declscope/cmd/declscope@latest ./...
 From a release archive, verified against the published checksums:
 
 ```bash
-VERSION=0.26.0
+VERSION=0.27.0
 curl -LO "https://github.com/mpyw/declscope/releases/download/v${VERSION}/declscope_${VERSION}_darwin_arm64.tar.gz"
 curl -LO "https://github.com/mpyw/declscope/releases/download/v${VERSION}/checksums.txt"
 shasum -a 256 -c checksums.txt --ignore-missing
@@ -880,6 +880,20 @@ The mark grants nothing. Reach is stated by [scope](#scope-resolution) alone.
 | `never` *(default)* | Off |
 | `ondemand` | Required once the package has a **second namespace**. A file holding only a package clause and comments, as a `doc.go` usually does, is not counted |
 | `always` | Required in every package, so that gaining a second namespace is not a mass rename |
+
+Under `ondemand`, the namespaces are counted by where the declaration is:
+
+| Declaration in | Files counted |
+| --- | --- |
+| A non-test file | The non-test files. A test file never changes what production code is asked |
+| A `_test.go` file | Every file, test files included. So an external test package, which holds only `_test.go` files, is checked too |
+
+A test file joins the namespace of the file it tests, so `user_test.go` adds no namespace beside `user.go`. A test file with no subject does.
+
+| Files | `user.go` asked | `user_test.go` asked |
+| --- | --- | --- |
+| `user.go`, `user_test.go` | No | No |
+| `user.go`, `user_test.go`, `helpers_test.go` | No | Yes. `helpers_test.go` is asked too |
 
 <details>
 <summary>Declarations the rule never reaches</summary>

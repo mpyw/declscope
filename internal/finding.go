@@ -293,13 +293,27 @@ func (c *collection) qualifyFinding(pass *analysis.Pass, opts Options, t *target
 //
 //declscope:shared // the survey divides by it, and must divide by this one
 func (c *collection) qualifyFindingApplies(pass *analysis.Pass, opts Options, t *target) bool {
-	if !opts.Qualify.Applies(c.namespaces) || !t.qualifyFindingReaches(opts) {
+	if !opts.Qualify.Applies(c.namespacesForFinding(t.file)) || !t.qualifyFindingReaches(opts) {
 		return false
 	}
 	if !namespace.CanPrefix(t.file.ns) {
 		return false
 	}
 	return !t.namedByToolchain(pass.Pkg)
+}
+
+// namespacesForFinding is the namespace count that rules.naming.qualify:
+// ondemand reads for a declaration of f. A non-test declaration counts the
+// non-test files alone: adding helpers_test.go beside user.go must not ask
+// user.go for a rename, and a report on production code must not appear in
+// the test variant only. A test declaration counts every file of the pass,
+// since the test files hold boundaries of their own, and an external test
+// package has nothing else to count.
+func (c *collection) namespacesForFinding(f *fileInfo) int {
+	if f.isTest() {
+		return c.namespacesWithTests
+	}
+	return c.namespaces
 }
 
 // namespaceInFinding names a file's namespace, or the file itself when its stem

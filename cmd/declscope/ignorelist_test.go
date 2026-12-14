@@ -12,10 +12,10 @@ func TestIgnoreEmptyRuleName(t *testing.T) {
 	for name, directive := range map[string]string{"comma": "//declscope:ignore ,", "trailing comma": "//declscope:ignore boundary,"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeTree(t, dir, "go.mod", testModule)
-			writeTree(t, dir, "p/user.go", "package p\n\n"+directive+"\nfunc userMake() int { return 1 }\n")
-			writeTree(t, dir, "p/order.go", "package p\n\nfunc orderRun() int { return userMake() }\n\nvar _ = orderRun\n")
-			out, code := runIn(t, bin, dir, "./...")
+			writeModuleFile(t, dir, "go.mod", testModule)
+			writeModuleFile(t, dir, "p/user.go", "package p\n\n"+directive+"\nfunc userMake() int { return 1 }\n")
+			writeModuleFile(t, dir, "p/order.go", "package p\n\nfunc orderRun() int { return userMake() }\n\nvar _ = orderRun\n")
+			out, code := runBinary(t, binary, dir, "./...")
 			if code == 0 {
 				t.Fatalf("exit 0, want reports:\n%s", out)
 			}

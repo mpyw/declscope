@@ -26,12 +26,12 @@ import (
 // crossing, with it two. Measuring both variants would report three.
 func TestSurveyCountsAPackageOnce(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n\nfunc userName() string { return \"u\" }\n")
-	writeTree(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
-	writeTree(t, dir, "p/cart_test.go", "package p\n\nimport \"testing\"\n\nfunc TestCart(t *testing.T) { _ = userName() }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n\nfunc userName() string { return \"u\" }\n")
+	writeModuleFile(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
+	writeModuleFile(t, dir, "p/cart_test.go", "package p\n\nimport \"testing\"\n\nfunc TestCart(t *testing.T) { _ = userName() }\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-format=json", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-format=json", "./...")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -77,10 +77,10 @@ func TestSurveyCountsAPackageOnce(t *testing.T) {
 // suffix that a real package may also have.
 func TestSurveyKeepsARealMainPackageEndingInDotTest(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "cmd.test/main.go", "package main\n\nfunc main() {}\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "cmd.test/main.go", "package main\n\nfunc main() {}\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-test=false", "-format=json", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-test=false", "-format=json", "./...")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -103,11 +103,11 @@ func TestSurveyKeepsARealMainPackageEndingInDotTest(t *testing.T) {
 // would show that it was matched at all.
 func TestSurveyNamesAPackageOfTestFilesAloneWithoutTests(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/p.go", "package p\n\nfunc Run() int { return 1 }\n")
-	writeTree(t, dir, "q/q_test.go", "package q\n\nimport \"testing\"\n\nfunc TestQ(t *testing.T) {}\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/p.go", "package p\n\nfunc Run() int { return 1 }\n")
+	writeModuleFile(t, dir, "q/q_test.go", "package q\n\nimport \"testing\"\n\nfunc TestQ(t *testing.T) {}\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-test=false", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-test=false", "./...")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -116,7 +116,7 @@ func TestSurveyNamesAPackageOfTestFilesAloneWithoutTests(t *testing.T) {
 	}
 
 	// With tests, the same package is measured, and nothing is said.
-	out, code = runIn(t, bin, dir, "survey", "./...")
+	out, code = runBinary(t, binary, dir, "survey", "./...")
 	if code != 0 || strings.Contains(out, "warning") {
 		t.Errorf("exited %d, want 0 with no warning:\n%s", code, out)
 	}
@@ -128,9 +128,9 @@ func TestSurveyNamesAPackageOfTestFilesAloneWithoutTests(t *testing.T) {
 // it from the report along with the reason.
 func TestSurveyRefusesAPatternItCannotLoad(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "go.mod", testModule)
 
-	out, code := runIn(t, bin, dir, "survey", "./nope")
+	out, code := runBinary(t, binary, dir, "survey", "./nope")
 	if code == 0 {
 		t.Fatalf("survey answered for a pattern it could not load\n%s", out)
 	}
@@ -151,11 +151,11 @@ func TestSurveyRefusesAPatternItCannotLoad(t *testing.T) {
 // names read as a file of decisions.
 func TestSurveyCountsADecisionPerDeclaration(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/util.go", "//declscope:shared\n\npackage p\n\nfunc utilHelper() int { return 1 }\n\nfunc UtilExported() int { return 2 }\n")
-	writeTree(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return utilHelper() + UtilExported() }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/util.go", "//declscope:shared\n\npackage p\n\nfunc utilHelper() int { return 1 }\n\nfunc UtilExported() int { return 2 }\n")
+	writeModuleFile(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return utilHelper() + UtilExported() }\n")
 
-	out, code := runIn(t, bin, dir, "inspect", "-format=json", "./p")
+	out, code := runBinary(t, binary, dir, "inspect", "-format=json", "./p")
 	if code != 0 {
 		t.Fatalf("inspect exited %d\n%s", code, out)
 	}
@@ -186,10 +186,10 @@ func TestSurveyCountsADecisionPerDeclaration(t *testing.T) {
 // with nothing wrong, so a count must not be printed for it at all.
 func TestSurveyRefusesAPackageThatDoesNotCompile(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/p.go", "package p\n\nfunc broken() int { return undefinedThing }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/p.go", "package p\n\nfunc broken() int { return undefinedThing }\n")
 
-	out, code := runIn(t, bin, dir, "survey", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "./...")
 	if code == 0 {
 		t.Fatalf("survey measured a package that does not compile\n%s", out)
 	}
@@ -199,7 +199,7 @@ func TestSurveyRefusesAPackageThatDoesNotCompile(t *testing.T) {
 
 	// With -allow-errors the run continues, and the broken package is named
 	// rather than given a clean row.
-	out, code = runIn(t, bin, dir, "survey", "-allow-errors", "./...")
+	out, code = runBinary(t, binary, dir, "survey", "-allow-errors", "./...")
 	if code != 0 {
 		t.Fatalf("-allow-errors exited %d\n%s", code, out)
 	}
@@ -223,8 +223,8 @@ func TestSurveyRefusesAPackageThatDoesNotCompile(t *testing.T) {
 // only a run of the binary can tell the two apart.
 func TestFailedPackageEntryNamesTheTypeError(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/p.go", "package p\n\nfunc broken() int { return undefinedThing }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/p.go", "package p\n\nfunc broken() int { return undefinedThing }\n")
 
 	const prefix = "example.com/declscopetest/p: "
 	const suffix = "p.go:3:28: undefined: undefinedThing"
@@ -236,7 +236,7 @@ func TestFailedPackageEntryNamesTheTypeError(t *testing.T) {
 		}
 	}
 
-	out, code := runIn(t, bin, dir, "survey", "-allow-errors", "-format=json", "./p")
+	out, code := runBinary(t, binary, dir, "survey", "-allow-errors", "-format=json", "./p")
 	if code != 0 {
 		t.Fatalf("-allow-errors exited %d\n%s", code, out)
 	}
@@ -255,7 +255,7 @@ func TestFailedPackageEntryNamesTheTypeError(t *testing.T) {
 	}
 	checkEntry("survey -format=json", got.Checks.TypeCheck.Failed[0])
 
-	out, _ = runIn(t, bin, dir, "survey", "-allow-errors", "./p")
+	out, _ = runBinary(t, binary, dir, "survey", "-allow-errors", "./p")
 	_, item, _ := strings.Cut(out, "\n- `")
 	item, _, _ = strings.Cut(item, "`\n")
 	checkEntry("survey Markdown", item)
@@ -263,7 +263,7 @@ func TestFailedPackageEntryNamesTheTypeError(t *testing.T) {
 	// The refusals indent each entry under their first line. An entry of two
 	// lines would leave its second flush left, read as a line of its own.
 	for _, command := range []string{"survey", "inspect"} {
-		out, code := runIn(t, bin, dir, command, "./p")
+		out, code := runBinary(t, binary, dir, command, "./p")
 		if code == 0 {
 			t.Fatalf("%s measured a package that does not compile\n%s", command, out)
 		}
@@ -284,10 +284,10 @@ func TestFailedPackageEntryNamesTheTypeError(t *testing.T) {
 // packages it was asked for.
 func TestPackageWithAFailingDependencyIsCountedAsFailed(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "b/b.go", "package b\n\nfunc Broken() int { return undefinedThing }\n")
-	writeTree(t, dir, "c/c.go", "package c\n\nimport \"example.com/declscopetest/b\"\n\nfunc Middle() int { return b.Broken() }\n")
-	writeTree(t, dir, "a/a.go", "package a\n\nimport \"example.com/declscopetest/c\"\n\nfunc Top() int { return c.Middle() }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "b/b.go", "package b\n\nfunc Broken() int { return undefinedThing }\n")
+	writeModuleFile(t, dir, "c/c.go", "package c\n\nimport \"example.com/declscopetest/b\"\n\nfunc Middle() int { return b.Broken() }\n")
+	writeModuleFile(t, dir, "a/a.go", "package a\n\nimport \"example.com/declscopetest/c\"\n\nfunc Top() int { return c.Middle() }\n")
 
 	const prefix = "example.com/declscopetest/a: imports example.com/declscopetest/b: "
 	const suffix = "b.go:3:28: undefined: undefinedThing"
@@ -299,7 +299,7 @@ func TestPackageWithAFailingDependencyIsCountedAsFailed(t *testing.T) {
 		}
 	}
 
-	out, code := runIn(t, bin, dir, "survey", "-allow-errors", "-format=json", "./a")
+	out, code := runBinary(t, binary, dir, "survey", "-allow-errors", "-format=json", "./a")
 	if code != 0 {
 		t.Fatalf("-allow-errors exited %d\n%s", code, out)
 	}
@@ -326,7 +326,7 @@ func TestPackageWithAFailingDependencyIsCountedAsFailed(t *testing.T) {
 	}
 
 	for _, command := range []string{"survey", "inspect"} {
-		out, code := runIn(t, bin, dir, command, "./a")
+		out, code := runBinary(t, binary, dir, command, "./a")
 		if code == 0 {
 			t.Fatalf("%s measured a package whose dependency does not compile\n%s", command, out)
 		}
@@ -334,13 +334,13 @@ func TestPackageWithAFailingDependencyIsCountedAsFailed(t *testing.T) {
 		entry, _, _ = strings.Cut(entry, "\n")
 		checkEntry(command+" refusal", entry)
 	}
-	if out, code := runIn(t, bin, dir, "baseline", "./a"); code == 0 {
+	if out, code := runBinary(t, binary, dir, "baseline", "./a"); code == 0 {
 		t.Errorf("baseline wrote entries for a package whose dependency does not compile\n%s", out)
 	}
 
 	// Asked for together, each package is named for its own reason: c by the
 	// package it imports, and b by its own type error.
-	out, _ = runIn(t, bin, dir, "survey", "-allow-errors", "-format=json", "./...")
+	out, _ = runBinary(t, binary, dir, "survey", "-allow-errors", "-format=json", "./...")
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -360,11 +360,11 @@ func TestFailedCgoPackageEntryNamesTheCError(t *testing.T) {
 		t.Skip("cgo is not enabled")
 	}
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "cg/cg.go", "package cg\n\n// int f(void) { return undefined_c; }\nimport \"C\"\n\nfunc F() int { return int(C.f()) }\n")
-	writeTree(t, dir, "u/u.go", "package u\n\nimport \"example.com/declscopetest/cg\"\n\nvar _ = cg.F\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "cg/cg.go", "package cg\n\n// int f(void) { return undefined_c; }\nimport \"C\"\n\nfunc F() int { return int(C.f()) }\n")
+	writeModuleFile(t, dir, "u/u.go", "package u\n\nimport \"example.com/declscopetest/cg\"\n\nvar _ = cg.F\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-allow-errors", "-format=json", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-allow-errors", "-format=json", "./...")
 	if code != 0 {
 		t.Fatalf("-allow-errors exited %d\n%s", code, out)
 	}
@@ -394,10 +394,10 @@ func TestFailedCgoPackageEntryNamesTheCError(t *testing.T) {
 // values it takes, the way a rejected rules.naming.qualify does.
 func TestFormatNamesWhatItAccepts(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/p.go", "package p\n\nfunc Run() int { return 1 }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/p.go", "package p\n\nfunc Run() int { return 1 }\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-format=yaml", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-format=yaml", "./...")
 	if code == 0 {
 		t.Fatalf("an unknown format was accepted\n%s", out)
 	}
@@ -417,13 +417,13 @@ func TestFormatNamesWhatItAccepts(t *testing.T) {
 // and reported a directive as surplus that declscope itself refuses to report.
 func TestSurveyLeavesTheSurplusRuleAloneWhereTheAnalyzerDoes(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/a.go", "package p\n\n//declscope:shared\nfunc wide() int { return 1 }\n")
-	writeTree(t, dir, "p/b.go", "package p\n\nfunc local() int { return wide() }\n")
-	writeTree(t, dir, "p/p.s", "")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/a.go", "package p\n\n//declscope:shared\nfunc wide() int { return 1 }\n")
+	writeModuleFile(t, dir, "p/b.go", "package p\n\nfunc local() int { return wide() }\n")
+	writeModuleFile(t, dir, "p/p.s", "")
 
-	analyzed, _ := runIn(t, bin, dir, "./p")
-	surveyed, code := runIn(t, bin, dir, "survey", "./p")
+	analyzed, _ := runBinary(t, binary, dir, "./p")
+	surveyed, code := runBinary(t, binary, dir, "survey", "./p")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, surveyed)
 	}
@@ -456,14 +456,14 @@ func surveyTestRuleRow(out, rule, found string) bool {
 // was suppressing it.
 func TestSurveyNamesTheChecksInForce(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, ".declscope.yaml", "rules:\n  surplus: off\n  unused: strict\n  naming:\n    qualify: always\n    fix: true\n")
-	writeTree(t, dir, ".declscope-baseline.yaml",
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, ".declscope.yaml", "rules:\n  surplus: off\n  unused: strict\n  naming:\n    qualify: always\n    fix: true\n")
+	writeModuleFile(t, dir, ".declscope-baseline.yaml",
 		"packages:\n  example.com/declscopetest/p:\n    boundary:\n      user: [userHelper]\n")
-	writeTree(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n")
-	writeTree(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
+	writeModuleFile(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n")
+	writeModuleFile(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-format=json", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-format=json", "./...")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -518,13 +518,13 @@ func TestSurveyNamesTheChecksInForce(t *testing.T) {
 // and a rule nobody ran are the two readings a reader must not confuse.
 func TestSurveyRendersTheChecksAsMarkdown(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, ".declscope.yaml", "rules:\n  surplus: off\n")
-	writeTree(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n")
-	writeTree(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, ".declscope.yaml", "rules:\n  surplus: off\n")
+	writeModuleFile(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n")
+	writeModuleFile(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
 
 	// No pattern: the subcommand measures ./... the way the analyzer does.
-	out, code := runIn(t, bin, dir, "survey")
+	out, code := runBinary(t, binary, dir, "survey")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -546,11 +546,11 @@ func TestSurveyRendersTheChecksAsMarkdown(t *testing.T) {
 // while the directive rule still counts what it finds.
 func TestSurveyUnusedOff(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, ".declscope.yaml", "rules:\n  unused: off\n")
-	writeTree(t, dir, "p/user.go", "package p\n\n//declscope:ignore boundary\n//declscope:bogus\nfunc userHelper() int { return 1 }\n\nvar _ = userHelper\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, ".declscope.yaml", "rules:\n  unused: off\n")
+	writeModuleFile(t, dir, "p/user.go", "package p\n\n//declscope:ignore boundary\n//declscope:bogus\nfunc userHelper() int { return 1 }\n\nvar _ = userHelper\n")
 
-	out, code := runIn(t, bin, dir, "survey")
+	out, code := runBinary(t, binary, dir, "survey")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -570,13 +570,13 @@ func TestSurveyUnusedOff(t *testing.T) {
 // the report names that one file and no other.
 func TestSurveyTakesTheConfigItWasGiven(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
-	writeTree(t, dir, "chosen.yaml", "rules:\n  naming:\n    qualify: never\n")
-	writeTree(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n")
-	writeTree(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
+	writeModuleFile(t, dir, "chosen.yaml", "rules:\n  naming:\n    qualify: never\n")
+	writeModuleFile(t, dir, "p/user.go", "package p\n\nfunc userHelper() int { return 1 }\n")
+	writeModuleFile(t, dir, "p/order.go", "package p\n\nfunc orderTotal() int { return userHelper() }\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-config=chosen.yaml", "-format=json", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-config=chosen.yaml", "-format=json", "./...")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -609,10 +609,10 @@ func TestSurveyTakesTheConfigItWasGiven(t *testing.T) {
 // default and printing something the caller cannot parse.
 func TestSurveyRefusesAnUnknownFormat(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/p.go", "package p\n\nfunc Run() int { return 1 }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/p.go", "package p\n\nfunc Run() int { return 1 }\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-format=toml", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-format=toml", "./...")
 	if code == 0 {
 		t.Fatalf("survey accepted an unknown format:\n%s", out)
 	}
@@ -627,12 +627,12 @@ func TestSurveyRefusesAnUnknownFormat(t *testing.T) {
 // lost among the results of the others.
 func TestSurveyRefusesABrokenConfig(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "a/a.go", "package a\n")
-	writeTree(t, dir, "b/b.go", "package b\n")
-	writeTree(t, dir, "b/.declscope.yaml", "rules:\n  surplus: bogus\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "a/a.go", "package a\n")
+	writeModuleFile(t, dir, "b/b.go", "package b\n")
+	writeModuleFile(t, dir, "b/.declscope.yaml", "rules:\n  surplus: bogus\n")
 
-	out, code := runIn(t, bin, dir, "survey", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "./...")
 	if code == 0 || !strings.Contains(out, `rules.surplus: unknown mode "bogus"`) {
 		t.Errorf("want the config error and a non-zero exit, got %d:\n%s", code, out)
 	}
@@ -645,12 +645,12 @@ func TestSurveyRefusesABrokenConfig(t *testing.T) {
 // as exempt.
 func TestSurveyCountsWhatIgnoresAnswer(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
-	writeTree(t, dir, "p/misc.go", "//declscope:ignore unused\n//declscope:ignore directive\n\npackage p\n\n//declscope:private\nfunc init() {}\n\n"+
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
+	writeModuleFile(t, dir, "p/misc.go", "//declscope:ignore unused\n//declscope:ignore directive\n\npackage p\n\n//declscope:private\nfunc init() {}\n\n"+
 		"//declscope:bogus\n//declscope:ignore qualify\nfunc stray() int { return 1 }\n\nvar _ = stray\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-format=json", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-format=json", "./...")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}
@@ -682,13 +682,13 @@ func TestSurveyCountsWhatIgnoresAnswer(t *testing.T) {
 // absorbs is counted as baselined in the package row, not as reported.
 func TestSurveyCountsABaselinedName(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
-	writeTree(t, dir, ".declscope-baseline.yaml",
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
+	writeModuleFile(t, dir, ".declscope-baseline.yaml",
 		"packages:\n  example.com/declscopetest/p:\n    qualify:\n      user: [helper]\n")
-	writeTree(t, dir, "p/user.go", "package p\n\nfunc helper() int { return 1 }\n\nvar _ = helper\n")
+	writeModuleFile(t, dir, "p/user.go", "package p\n\nfunc helper() int { return 1 }\n\nvar _ = helper\n")
 
-	out, code := runIn(t, bin, dir, "survey", "-format=json", "./...")
+	out, code := runBinary(t, binary, dir, "survey", "-format=json", "./...")
 	if code != 0 {
 		t.Fatalf("survey exited %d\n%s", code, out)
 	}

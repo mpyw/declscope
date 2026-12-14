@@ -120,7 +120,7 @@ func (s readmeSample) matches(out string) error {
 // fails the test, with stderr shown.
 func readmeStdout(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(binary, args...)
 	cmd.Dir = dir
 	coverEnv(cmd)
 	var stderr bytes.Buffer

@@ -34,7 +34,7 @@ func TestUsageListsEverySubcommand(t *testing.T) {
 		{[]string{"-nonsense"}, 2},
 		{nil, 1},
 	} {
-		out, code := runIn(t, bin, t.TempDir(), c.args...)
+		out, code := runBinary(t, binary, t.TempDir(), c.args...)
 		if code != c.code {
 			t.Errorf("declscope %v exited %d, want %d", c.args, code, c.code)
 		}

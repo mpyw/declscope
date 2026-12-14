@@ -64,6 +64,21 @@
 // nothing runs. So nothing is asked of it. It is a kind of its own and not a
 // flag, since only a package-level function can be one.
 //
+// ondemand counts namespaces twice (namespacesForFinding in
+// internal/finding.go). A declaration in a non-test file counts the non-test files alone. Adding
+// helpers_test.go beside user.go then asks user.go for nothing, and a report on
+// production code cannot appear in the test variant of the package only. A
+// declaration in a _test.go file counts every file of the pass. An external
+// test package holds only _test.go files, so the count without them is always
+// zero there. Reading it for a test declaration left such a package outside
+// the rule (#443). The count with the test files is never the smaller, since
+// it reads the same files and more. configure requires that.
+//
+// The two counts make the rule asymmetric. Beside user.go, user_test.go and
+// helpers_test.go, a helper in user_test.go must carry user, and load in
+// user.go need not. That is accepted: the test files do hold a boundary
+// between helpers and user, and production code stays independent of them.
+//
 // This rule does not read the scope settings, so they are left out.
 fsl 5
 spec NamingRules {
@@ -88,8 +103,12 @@ spec NamingRules {
     qualifyMode: Qualify = Never,
     // rules.naming.exported.
     namingExported: Bool = false,
-    // Whether the package has a second namespace, which ondemand reads.
-    manyNamespaces: Bool = false,
+    // Whether the non-test files of the pass declare a second namespace, and
+    // whether all its files do. ondemand reads one of the two, by inTestFile.
+    manyNonTestNamespaces: Bool = false,
+    manyNamespacesWithTests: Bool = false,
+    // Whether the declaration is in a _test.go file.
+    inTestFile: Bool = false,
     kind: Kind = PackageLevelDecl,
     exported: Bool = false,
     canPrefix: Bool = true,
@@ -118,7 +137,9 @@ spec NamingRules {
 
   action configure(givenQualifyMode: Qualify,
                    givenNamingExported: Bool,
-                   givenManyNamespaces: Bool,
+                   givenManyNonTestNamespaces: Bool,
+                   givenManyNamespacesWithTests: Bool,
+                   givenInTestFile: Bool,
                    givenKind: Kind,
                    givenExported: Bool,
                    givenCanPrefix: Bool,
@@ -127,10 +148,14 @@ spec NamingRules {
                    givenRenameGuardPasses: Bool,
                    givenNamingFixOn: Bool) {
     requires not configured
+    // The count with the test files reads the same files and more.
+    requires givenManyNonTestNamespaces => givenManyNamespacesWithTests
     configured = true
     qualifyMode = givenQualifyMode
     namingExported = givenNamingExported
-    manyNamespaces = givenManyNamespaces
+    manyNonTestNamespaces = givenManyNonTestNamespaces
+    manyNamespacesWithTests = givenManyNamespacesWithTests
+    inTestFile = givenInTestFile
     kind = givenKind
     exported = givenExported
     canPrefix = givenCanPrefix
@@ -143,9 +168,13 @@ spec NamingRules {
   // Each verdict takes the settings it must not read as parameters. The
   // invariants below compare both values. So a rule that starts to read one
   // of them fails a property, and not only a witness.
-  def qualifyRequiredWith(mode: Qualify, exportedNames: Bool) =
+  // The two counts are parameters too, so that each side's independence from
+  // the count it must not read is a property below.
+  def manyNamespacesWith(nonTest: Bool, withTests: Bool) =
+    if inTestFile then withTests else nonTest
+  def qualifyRequiredWith(mode: Qualify, exportedNames: Bool, nonTest: Bool, withTests: Bool) =
     mode == Always
-    or (mode == OnDemand and manyNamespaces)
+    or (mode == OnDemand and manyNamespacesWith(nonTest, withTests))
   def kindReached() = kind == PackageLevelDecl or kind == ForeignMethod
   def ruleReachesWith(exportedNames: Bool) =
     kindReached()
@@ -153,14 +182,18 @@ spec NamingRules {
     and not isCore
     and (not exported or exportedNames)
   def carriesNamespace() = namespaceInName != Absent
-  def qualifyFiresWith(mode: Qualify, exportedNames: Bool, fixSwitch: Bool) =
+  def qualifyFiresCounting(mode: Qualify, exportedNames: Bool, fixSwitch: Bool, nonTest: Bool, withTests: Bool) =
     ruleReachesWith(exportedNames)
-    and qualifyRequiredWith(mode, exportedNames)
+    and qualifyRequiredWith(mode, exportedNames, nonTest, withTests)
     and not carriesNamespace()
+  def qualifyFiresWith(mode: Qualify, exportedNames: Bool, fixSwitch: Bool) =
+    qualifyFiresCounting(mode, exportedNames, fixSwitch, manyNonTestNamespaces, manyNamespacesWithTests)
   def fixableWith(fixSwitch: Bool) = not exported and renameGuardPasses
 
   // The verdicts under the configured settings.
-  def qualifyRequired() = qualifyRequiredWith(qualifyMode, namingExported)
+  def manyNamespaces() = manyNamespacesWith(manyNonTestNamespaces, manyNamespacesWithTests)
+  def qualifyRequired() =
+    qualifyRequiredWith(qualifyMode, namingExported, manyNonTestNamespaces, manyNamespacesWithTests)
   def ruleReaches() = ruleReachesWith(namingExported)
   def qualifyFires() = qualifyFiresWith(qualifyMode, namingExported, namingFixOn)
   def fixable() = fixableWith(namingFixOn)
@@ -191,7 +224,23 @@ spec NamingRules {
   // rules.naming.exported widens what the rule reaches. It does not change
   // when the mode requires the namespace. The two gates are independent.
   invariant RequirementIgnoresExportedNames {
-    qualifyRequiredWith(qualifyMode, true) == qualifyRequiredWith(qualifyMode, false)
+    qualifyRequiredWith(qualifyMode, true, manyNonTestNamespaces, manyNamespacesWithTests)
+      == qualifyRequiredWith(qualifyMode, false, manyNonTestNamespaces, manyNamespacesWithTests)
+  }
+  // A declaration in a non-test file does not read the test files. Adding or
+  // removing one never changes what production code is asked.
+  invariant NonTestDeclarationIgnoresTestFiles {
+    not inTestFile =>
+      (qualifyFiresCounting(qualifyMode, namingExported, namingFixOn, manyNonTestNamespaces, true)
+        == qualifyFiresCounting(qualifyMode, namingExported, namingFixOn, manyNonTestNamespaces, false))
+  }
+  // A declaration in a _test.go file does not read the count without the test
+  // files. An external test package, where that count is zero, is asked as
+  // any other package is.
+  invariant TestDeclarationIgnoresNonTestCount {
+    inTestFile =>
+      (qualifyFiresCounting(qualifyMode, namingExported, namingFixOn, true, manyNamespacesWithTests)
+        == qualifyFiresCounting(qualifyMode, namingExported, namingFixOn, false, manyNamespacesWithTests))
   }
 
   // --- the settings only widen ----------------------------------------------
@@ -329,7 +378,7 @@ spec NamingRules {
     and prefixableNamespace()
     and not exported
     and qualifyMode == OnDemand
-    and not manyNamespaces
+    and not manyNamespaces()
     and namespaceInName == Absent
     and not qualifyFires()
   }
@@ -352,9 +401,40 @@ spec NamingRules {
     and prefixableNamespace()
     and not exported
     and qualifyMode == OnDemand
-    and manyNamespaces
+    and manyNamespaces()
     and namespaceInName == Absent
     and qualifyFires()
+  }
+  // An external test package. Its files are all _test.go files, so the count
+  // without them is zero, and its own files declare two namespaces. The rule
+  // asks. Before #443 it read the count without the test files and was
+  // silent here.
+  reachable ExternalTestPackageBites {
+    configured
+    and kind == PackageLevelDecl
+    and prefixableNamespace()
+    and not exported
+    and inTestFile
+    and not manyNonTestNamespaces
+    and manyNamespacesWithTests
+    and qualifyMode == OnDemand
+    and namespaceInName == Absent
+    and qualifyFires()
+  }
+  // The other side of the asymmetry: user.go beside user_test.go and
+  // helpers_test.go. The test files make a second namespace, and production
+  // code is asked nothing.
+  reachable NonTestSilentBesideTestNamespace {
+    configured
+    and kind == PackageLevelDecl
+    and prefixableNamespace()
+    and not exported
+    and not inTestFile
+    and not manyNonTestNamespaces
+    and manyNamespacesWithTests
+    and qualifyMode == OnDemand
+    and namespaceInName == Absent
+    and not qualifyFires()
   }
   // rules.naming.exported does not add the namespace count as a gate. Under
   // always, an exported name is reported in a package with one namespace.
@@ -365,7 +445,7 @@ spec NamingRules {
     and exported
     and namingExported
     and alwaysWithoutNamespace()
-    and not manyNamespaces
+    and not manyNamespaces()
     and qualifyFires()
   }
   reachable ExportedNamesSilentInSingleNamespace {
@@ -375,7 +455,7 @@ spec NamingRules {
     and exported
     and namingExported
     and qualifyMode == OnDemand
-    and not manyNamespaces
+    and not manyNamespaces()
     and namespaceInName == Absent
     and not qualifyFires()
   }
