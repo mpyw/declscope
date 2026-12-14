@@ -3,7 +3,6 @@ package main_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -19,38 +18,38 @@ import (
 // handshake between them. Each case ends by running the analyzer, since a
 // baseline is only correct if its presence suppresses what it records.
 
-// twoFiles is a package with a boundary violation on helper, referenced from
-// the ordinary and the test variant alike so that the two hand over the same
-// key twice. Under qualifyOn — the naming rule is off by default — helper
-// draws a qualify violation as well.
-var twoFiles = map[string]string{
+// baselineTwoFiles is a package with a boundary violation on helper, referenced
+// from the ordinary and the test variant alike so that the two hand over the
+// same key twice. Under baselineQualifyOn — the naming rule is off by default —
+// helper draws a qualify violation as well.
+var baselineTwoFiles = map[string]string{
 	"user.go":       "package x\n\nfunc helper() int { return 1 }\n",
 	"order.go":      "package x\n\nfunc orderRun() int { return helper() }\n\nvar _ = orderRun\n",
 	"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = helper() }\n",
 }
 
-// qualifyOn puts the naming rule in force, which the built-in default no
-// longer does. The baseline must record and suppress qualify entries too, so
+// baselineQualifyOn puts the naming rule in force, which the built-in default
+// no longer does. The baseline must record and suppress qualify entries too, so
 // every module here states it.
-const qualifyOn = "rules:\n  naming:\n    qualify: ondemand\n"
+const baselineQualifyOn = "rules:\n  naming:\n    qualify: ondemand\n"
 
 func TestBaselinePerPackageTargets(t *testing.T) {
 	// A config in sub/ names its own baseline, and deep/ carries its own
 	// default-named one; each shadows the root for the packages under it.
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
 	// Only the nearest config applies, so sub/ restates the naming rule the
 	// root turns on: layering is not a thing the lookup does.
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
-	writeTree(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n"+qualifyOn)
-	writeTree(t, root, "deep/.declscope-baseline.yaml", "")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
+	writeModuleFile(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n"+baselineQualifyOn)
+	writeModuleFile(t, root, "deep/.declscope-baseline.yaml", "")
 	for _, pkg := range []string{"", "sub/inner", "deep/inner", "plain"} {
-		for name, body := range twoFiles {
-			writeTree(t, root, filepath.Join(pkg, name), body)
+		for name, body := range baselineTwoFiles {
+			writeModuleFile(t, root, filepath.Join(pkg, name), body)
 		}
 	}
 
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
@@ -61,7 +60,7 @@ func TestBaselinePerPackageTargets(t *testing.T) {
 		"deep/.declscope-baseline.yaml": {"example.com/m/deep/inner"},
 	}
 	for file, pkgs := range want {
-		set := load(t, filepath.Join(root, file))
+		set := loadBaseline(t, filepath.Join(root, file))
 		for _, pkg := range pkgs {
 			if !set.Has(baseline.Key{Package: pkg, Rule: "boundary", Namespace: "user", Decl: "helper"}) {
 				t.Errorf("%s lacks the entry for %s:\n%s", file, pkg, out)
@@ -75,7 +74,7 @@ func TestBaselinePerPackageTargets(t *testing.T) {
 		}
 	}
 
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 }
 
 // TestBaselineFromSubdirectory is the data-loss case: a run from store/ must
@@ -83,14 +82,14 @@ func TestBaselinePerPackageTargets(t *testing.T) {
 // packages the run never saw — exactly as it was.
 func TestBaselineFromSubdirectory(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
 	for _, pkg := range []string{"", "store/inner"} {
-		for name, body := range twoFiles {
-			writeTree(t, root, filepath.Join(pkg, name), body)
+		for name, body := range baselineTwoFiles {
+			writeModuleFile(t, root, filepath.Join(pkg, name), body)
 		}
 	}
-	if _, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	if _, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatal("generating the root baseline")
 	}
 	before, err := os.ReadFile(filepath.Join(root, ".declscope-baseline.yaml"))
@@ -99,7 +98,7 @@ func TestBaselineFromSubdirectory(t *testing.T) {
 	}
 
 	store := filepath.Join(root, "store")
-	out, code := runIn(t, bin, store, "baseline", "./...")
+	out, code := runBinary(t, binary, store, "baseline", "./...")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
@@ -111,7 +110,7 @@ func TestBaselineFromSubdirectory(t *testing.T) {
 	if string(before) != string(after) {
 		t.Errorf("a run from store/ rewrote the root baseline:\n--- before ---\n%s\n--- after ---\n%s", before, after)
 	}
-	set := load(t, filepath.Join(store, ".declscope-baseline.yaml"))
+	set := loadBaseline(t, filepath.Join(store, ".declscope-baseline.yaml"))
 	if !set.Has(baseline.Key{Package: "example.com/m/store/inner", Rule: "boundary", Namespace: "user", Decl: "helper"}) {
 		t.Errorf("store/.declscope-baseline.yaml should hold store's entries:\n%s", out)
 	}
@@ -119,7 +118,7 @@ func TestBaselineFromSubdirectory(t *testing.T) {
 		t.Errorf("the report should name the file under store/:\n%s", out)
 	}
 
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 }
 
 // TestBaselineRefusesUnreachableDefault covers the one case where writing in
@@ -130,16 +129,16 @@ func TestBaselineFromSubdirectory(t *testing.T) {
 // run cannot leave a baseline that looks complete.
 func TestBaselineRefusesUnreachableDefault(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./nested\n)\n")
-	writeTree(t, root, "nested/go.mod", "module example.com/nested\n\ngo 1.25\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./nested\n)\n")
+	writeModuleFile(t, root, "nested/go.mod", "module example.com/nested\n\ngo 1.25\n")
 	for _, pkg := range []string{"", "nested"} {
-		for name, body := range twoFiles {
-			writeTree(t, root, filepath.Join(pkg, name), body)
+		for name, body := range baselineTwoFiles {
+			writeModuleFile(t, root, filepath.Join(pkg, name), body)
 		}
 	}
 
-	out, code := runIn(t, bin, root, "baseline", "./...", "./nested/...")
+	out, code := runBinary(t, binary, root, "baseline", "./...", "./nested/...")
 	if code == 0 {
 		t.Fatalf("a baseline nobody would find must not be written silently:\n%s", out)
 	}
@@ -152,11 +151,11 @@ func TestBaselineRefusesUnreachableDefault(t *testing.T) {
 
 	// With -o the caller has taken over placement, so the run goes through
 	// and both packages land in the one file.
-	out, code = runIn(t, bin, root, "baseline", "-o", "all.yaml", "./...", "./nested/...")
+	out, code = runBinary(t, binary, root, "baseline", "-o", "all.yaml", "./...", "./nested/...")
 	if code != 0 {
 		t.Fatalf("-o should place everything in one file: exit %d\n%s", code, out)
 	}
-	set := load(t, filepath.Join(root, "all.yaml"))
+	set := loadBaseline(t, filepath.Join(root, "all.yaml"))
 	for _, pkg := range []string{"example.com/m", "example.com/nested"} {
 		if !set.Has(baseline.Key{Package: pkg, Rule: "boundary", Namespace: "user", Decl: "helper"}) {
 			t.Errorf("all.yaml lacks the entry for %s:\n%s", pkg, out)
@@ -170,15 +169,15 @@ func TestBaselineRefusesUnreachableDefault(t *testing.T) {
 // module-wide load, and that error must not hide the refusal.
 func TestBaselineRefusesUnreachableDefaultBeforeShrink(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./nested\n)\n")
-	writeTree(t, root, "nested/go.mod", "module example.com/nested\n\ngo 1.25\n")
-	for name, body := range twoFiles {
-		writeTree(t, root, filepath.Join("nested", name), body)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./nested\n)\n")
+	writeModuleFile(t, root, "nested/go.mod", "module example.com/nested\n\ngo 1.25\n")
+	for name, body := range baselineTwoFiles {
+		writeModuleFile(t, root, filepath.Join("nested", name), body)
 	}
-	writeTree(t, root, "broken/broken.go", "package broken\n\nvar _ int = \"\"\n")
+	writeModuleFile(t, root, "broken/broken.go", "package broken\n\nvar _ int = \"\"\n")
 
-	out, code := runIn(t, bin, root, "baseline", "./nested/...")
+	out, code := runBinary(t, binary, root, "baseline", "./nested/...")
 	if code == 0 {
 		t.Fatalf("a baseline nobody would find must not be written silently:\n%s", out)
 	}
@@ -192,35 +191,35 @@ func TestBaselineRefusesUnreachableDefaultBeforeShrink(t *testing.T) {
 
 func TestBaselineRegeneratesCorruptFile(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
-	for name, body := range twoFiles {
-		writeTree(t, root, name, body)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
+	for name, body := range baselineTwoFiles {
+		writeModuleFile(t, root, name, body)
 	}
 	corrupt := "packages:\n  x:\n    boundary:\n      user: [helper]\nbogus: 1\n"
-	writeTree(t, root, ".declscope-baseline.yaml", corrupt)
+	writeModuleFile(t, root, ".declscope-baseline.yaml", corrupt)
 
 	// The analyzer must refuse the file, otherwise a typo would silently
 	// suppress nothing...
-	if out, code := runIn(t, bin, root, "./..."); code == 0 || !strings.Contains(out, "bogus") {
+	if out, code := runBinary(t, binary, root, "./..."); code == 0 || !strings.Contains(out, "bogus") {
 		t.Fatalf("the analyzer should reject a corrupt baseline: exit %d\n%s", code, out)
 	}
 	// ...but regenerating, which is what the file itself says to do, must
 	// not be blocked by it.
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 0 {
 		t.Fatalf("a corrupt baseline blocked its own regeneration: exit %d\n%s", code, out)
 	}
-	set := load(t, filepath.Join(root, ".declscope-baseline.yaml"))
+	set := loadBaseline(t, filepath.Join(root, ".declscope-baseline.yaml"))
 	if !set.Has(baseline.Key{Package: "example.com/m", Rule: "boundary", Namespace: "user", Decl: "helper"}) {
 		t.Error("the regenerated file should hold the current violations")
 	}
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 
 	// The same with -o: a corrupt file that is not even the target must not
 	// get in the way.
-	writeTree(t, root, ".declscope-baseline.yaml", corrupt)
-	if out, code := runIn(t, bin, root, "baseline", "-o", "alt.yaml", "./..."); code != 0 {
+	writeModuleFile(t, root, ".declscope-baseline.yaml", corrupt)
+	if out, code := runBinary(t, binary, root, "baseline", "-o", "alt.yaml", "./..."); code != 0 {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }
@@ -230,13 +229,13 @@ func TestBaselineRegeneratesCorruptFile(t *testing.T) {
 // package hand over the same keys, and only one copy is written.
 func TestBaselineReportsWrittenCount(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
-	for name, body := range twoFiles {
-		writeTree(t, root, name, body)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
+	for name, body := range baselineTwoFiles {
+		writeModuleFile(t, root, name, body)
 	}
 
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
@@ -249,23 +248,23 @@ func TestBaselineReportsWrittenCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inFile := len(entryLine.FindAllString(string(data), -1))
+	inFile := len(baselineEntryLine.FindAllString(string(data), -1))
 	if reported != inFile || inFile != 2 {
 		t.Errorf("reported %d, file holds %d, want 2 (boundary and qualify on helper):\n%s", reported, inFile, data)
 	}
 }
 
-// assertSuppressed runs the analyzer over the module from root and expects
-// silence: every violation the baseline recorded must be found by the lookup
-// from its own package.
-func assertSuppressed(t *testing.T, bin, root string) {
+// assertBaselineSuppresses runs the analyzer over the module from root and
+// expects silence: every violation the baseline recorded must be found by the
+// lookup from its own package.
+func assertBaselineSuppresses(t *testing.T, bin, root string) {
 	t.Helper()
-	if out, code := runIn(t, bin, root, "./..."); code != 0 || strings.TrimSpace(out) != "" {
+	if out, code := runBinary(t, bin, root, "./..."); code != 0 || strings.TrimSpace(out) != "" {
 		t.Errorf("the generated baseline does not suppress what it recorded: exit %d\n%s", code, out)
 	}
 }
 
-func load(t *testing.T, path string) *baseline.Set {
+func loadBaseline(t *testing.T, path string) *baseline.Set {
 	t.Helper()
 	set, err := baseline.Load(path)
 	if err != nil {
@@ -274,75 +273,10 @@ func load(t *testing.T, path string) *baseline.Set {
 	return set
 }
 
-// runIn executes the binary in dir and returns its combined output and exit
-// code. Diagnostics and refusals both exit non-zero, so only a failure to
-// start is fatal.
-//
-//declscope:shared // every subcommand's tests drive the same binary through it
-func runIn(t *testing.T, bin, dir string, args ...string) (string, int) {
-	t.Helper()
-	cmd := exec.Command(bin, args...)
-	cmd.Dir = dir
-	coverEnv(cmd)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		exit, ok := err.(*exec.ExitError)
-		if !ok {
-			t.Fatalf("running declscope %v: %v\n%s", args, err, out)
-		}
-		return string(out), exit.ExitCode()
-	}
-	return string(out), 0
-}
-
-// bin is the linter under test, built once per process: every test here
-// drives the same binary, and a build per test multiplies the memory that a
-// full `go test ./...` peaks at.
-//
-//declscope:shared // TestMain builds it for every test in the package, version_test.go included
-var bin string
-
-func TestMain(m *testing.M) {
-	if err := coverSetUp(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	dir, err := os.MkdirTemp("", "declscope-baseline-test")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	bin = filepath.Join(dir, "declscope")
-	if out, err := coverBuild("-o", bin).CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "building the linter: %v\n%s", err, out)
-		_ = os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
-}
-
-// testModule is the go.mod every temporary module here is built around.
-//
-//declscope:shared // every subcommand's tests lay out a module with it
-const testModule = "module example.com/declscopetest\n\ngo 1.25\n"
-
-//declscope:shared // every subcommand's tests lay out a module with it
-func writeTree(t *testing.T, root, name, body string) {
-	t.Helper()
-	path := filepath.Join(root, name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// entryLine matches one recorded declaration, at whatever depth the file
-// nests: counting a fixed indent would quietly read zero if the shape changed.
-var entryLine = regexp.MustCompile(`(?m)^ +- \S`)
+// baselineEntryLine matches one recorded declaration, at whatever depth the
+// file nests: counting a fixed indent would quietly read zero if the shape
+// changed.
+var baselineEntryLine = regexp.MustCompile(`(?m)^ +- \S`)
 
 // TestBaselineDoesNotSurviveAMove checks that an entry stops matching once the
 // declaration moves to a file in another namespace.
@@ -353,25 +287,25 @@ var entryLine = regexp.MustCompile(`(?m)^ +- \S`)
 // crossing nobody recorded.
 func TestBaselineDoesNotSurviveAMove(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
 	// The naming rules would otherwise report helper in both placements and
 	// drown the one thing under test.
-	writeTree(t, root, ".declscope.yaml", "rules:\n  naming:\n    qualify: never\n")
-	writeTree(t, root, "user.go", "package x\n\nfunc helper() int { return 1 }\n")
-	writeTree(t, root, "csv.go", "package x\n\nfunc csvRun() int { return helper() }\n\nvar _ = csvRun\n")
+	writeModuleFile(t, root, ".declscope.yaml", "rules:\n  naming:\n    qualify: never\n")
+	writeModuleFile(t, root, "user.go", "package x\n\nfunc helper() int { return 1 }\n")
+	writeModuleFile(t, root, "csv.go", "package x\n\nfunc csvRun() int { return helper() }\n\nvar _ = csvRun\n")
 
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 
 	// The same declaration and the same use site, in a different namespace.
 	if err := os.Remove(filepath.Join(root, "user.go")); err != nil {
 		t.Fatal(err)
 	}
-	writeTree(t, root, "order.go", "package x\n\nfunc helper() int { return 1 }\n")
+	writeModuleFile(t, root, "order.go", "package x\n\nfunc helper() int { return 1 }\n")
 
-	out, code := runIn(t, bin, root, "./...")
+	out, code := runBinary(t, binary, root, "./...")
 	if code == 0 {
 		t.Fatalf("the crossing is now order -> csv, which the baseline never recorded:\n%s", out)
 	}
@@ -385,26 +319,26 @@ func TestBaselineDoesNotSurviveAMove(t *testing.T) {
 // is for, so the default is the one the analyzer itself is usually pointed at.
 func TestBaselineDefaultsToEveryPackage(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
 	for _, pkg := range []string{"", "sub"} {
-		for name, body := range twoFiles {
-			writeTree(t, root, filepath.Join(pkg, name), body)
+		for name, body := range baselineTwoFiles {
+			writeModuleFile(t, root, filepath.Join(pkg, name), body)
 		}
 	}
 
-	out, code := runIn(t, bin, root, "baseline")
+	out, code := runBinary(t, binary, root, "baseline")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	set := load(t, filepath.Join(root, ".declscope-baseline.yaml"))
+	set := loadBaseline(t, filepath.Join(root, ".declscope-baseline.yaml"))
 	for _, pkg := range []string{"example.com/m", "example.com/m/sub"} {
 		if !set.Has(baseline.Key{Package: pkg, Rule: "boundary", Namespace: "user", Decl: "helper"}) {
 			t.Errorf("no entry for %s, so the default did not reach it:\n%s", pkg, out)
 		}
 	}
 
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 }
 
 // TestBaselineRecordsSettledMembers checks the round trip for a type strict
@@ -414,27 +348,27 @@ func TestBaselineDefaultsToEveryPackage(t *testing.T) {
 // A field added afterwards is new, and is reported.
 func TestBaselineRecordsSettledMembers(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", "rules:\n  surplus: strict\n")
-	writeTree(t, root, "order.go", "package x\n\nfunc orderRun(k boxKind) int { return int(k) }\n\nvar _ = orderRun\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", "rules:\n  surplus: strict\n")
+	writeModuleFile(t, root, "order.go", "package x\n\nfunc orderRun(k boxKind) int { return int(k) }\n\nvar _ = orderRun\n")
 	box := "//declscope:shared\n\npackage x\n\ntype boxKind int\n\ntype boxed struct {\n\tn int\n%s}\n\nvar _ = boxed{}\n"
-	writeTree(t, root, "box.go", fmt.Sprintf(box, ""))
+	writeModuleFile(t, root, "box.go", fmt.Sprintf(box, ""))
 
-	out, code := runIn(t, bin, root, "./...")
+	out, code := runBinary(t, binary, root, "./...")
 	if !strings.Contains(out, "type boxed") || strings.Contains(out, "boxed.n") {
 		t.Fatalf("want the type reported in place of its field: exit %d\n%s", code, out)
 	}
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	set := load(t, filepath.Join(root, ".declscope-baseline.yaml"))
+	set := loadBaseline(t, filepath.Join(root, ".declscope-baseline.yaml"))
 	if !set.Has(baseline.Key{Package: "example.com/m", Rule: "surplus", Namespace: "box", Decl: "boxed.n"}) {
 		t.Errorf("the baseline does not record the field its type stood in for")
 	}
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 
-	writeTree(t, root, "box.go", fmt.Sprintf(box, "\textra int\n"))
-	if out, _ := runIn(t, bin, root, "./..."); !strings.Contains(out, "field boxed.extra") || strings.Contains(out, "boxed.n") {
+	writeModuleFile(t, root, "box.go", fmt.Sprintf(box, "\textra int\n"))
+	if out, _ := runBinary(t, binary, root, "./..."); !strings.Contains(out, "field boxed.extra") || strings.Contains(out, "boxed.n") {
 		t.Errorf("want only the new field reported:\n%s", out)
 	}
 }
@@ -445,12 +379,12 @@ func TestBaselineRecordsSettledMembers(t *testing.T) {
 // error from one of them is not lost among the results of the others.
 func TestBaselineRefusesABrokenConfig(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, "a/a.go", "package a\n")
-	writeTree(t, root, "b/b.go", "package b\n")
-	writeTree(t, root, "b/.declscope.yaml", "rules:\n  surplus: bogus\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, "a/a.go", "package a\n")
+	writeModuleFile(t, root, "b/b.go", "package b\n")
+	writeModuleFile(t, root, "b/.declscope.yaml", "rules:\n  surplus: bogus\n")
 
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code == 0 || !strings.Contains(out, `rules.surplus: unknown mode "bogus"`) {
 		t.Errorf("want the config error and a non-zero exit, got %d:\n%s", code, out)
 	}
@@ -464,9 +398,9 @@ func TestBaselineRefusesABrokenConfig(t *testing.T) {
 // flag package's other users do.
 func TestSubcommandsRefuseAnUnknownFlag(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "go.mod", testModule)
 	for _, sub := range []string{"baseline", "survey", "inspect"} {
-		out, code := runIn(t, bin, dir, sub, "-bogus")
+		out, code := runBinary(t, binary, dir, sub, "-bogus")
 		if code != 2 || !strings.Contains(out, "Usage: declscope "+sub) {
 			t.Errorf("%s -bogus exited %d, want 2 with its usage:\n%s", sub, code, out)
 		}
@@ -478,18 +412,18 @@ func TestSubcommandsRefuseAnUnknownFlag(t *testing.T) {
 // reading as a module with nothing in it.
 func TestSubcommandsReportALoadFailure(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/p.go", "package p\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/p.go", "package p\n")
 	t.Setenv("GOFLAGS", "-mod=bogus")
 	for _, sub := range []string{"baseline", "survey", "inspect"} {
-		out, code := runIn(t, bin, dir, sub, "./p")
+		out, code := runBinary(t, binary, dir, sub, "./p")
 		if code != 1 || !strings.Contains(out, "declscope "+sub+":") || !strings.Contains(out, "-mod=bogus") {
 			t.Errorf("%s exited %d, want 1 with the go command's error:\n%s", sub, code, out)
 		}
 	}
 	// A wildcard sends inspect through its names-only load first, which has
 	// to stop on the same error.
-	out, code := runIn(t, bin, dir, "inspect", "./...")
+	out, code := runBinary(t, binary, dir, "inspect", "./...")
 	if code != 1 || !strings.Contains(out, "declscope inspect:") || !strings.Contains(out, "-mod=bogus") {
 		t.Errorf("inspect ./... exited %d, want 1 with the go command's error:\n%s", code, out)
 	}
@@ -500,8 +434,8 @@ func TestSubcommandsReportALoadFailure(t *testing.T) {
 // read as a clean codebase.
 func TestBaselineWithNothingToRecord(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	writeModuleFile(t, root, "go.mod", testModule)
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 1 || !strings.Contains(out, "declscope baseline: ./... matched no packages") {
 		t.Errorf("exited %d, want 1 and the refusal:\n%s", code, out)
 	}
@@ -516,11 +450,11 @@ func TestBaselineWithNothingToRecord(t *testing.T) {
 // them all as new.
 func TestBaselineKeepsTheFileOnAPatternMatchingNothing(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "empty/README", "no Go here\n")
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "empty/README", "no Go here\n")
 	const recorded = "packages:\n  example.com/declscopetest/p:\n    boundary:\n      p:\n        - helper\n"
-	writeTree(t, root, "keep.yaml", recorded)
-	out, code := runIn(t, bin, root, "baseline", "-o", "keep.yaml", "./empty/...")
+	writeModuleFile(t, root, "keep.yaml", recorded)
+	out, code := runBinary(t, binary, root, "baseline", "-o", "keep.yaml", "./empty/...")
 	if code != 1 || !strings.Contains(out, "declscope baseline: ./empty/... matched no packages") {
 		t.Errorf("exited %d, want 1 and the refusal:\n%s", code, out)
 	}
@@ -533,20 +467,20 @@ func TestBaselineKeepsTheFileOnAPatternMatchingNothing(t *testing.T) {
 // pattern that names no package while another does, as the go command does.
 func TestUnmatchedPatternWarns(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "p/p.go", "package p\n")
-	writeTree(t, root, "empty/README", "no Go here\n")
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "p/p.go", "package p\n")
+	writeModuleFile(t, root, "empty/README", "no Go here\n")
 	for _, args := range [][]string{
 		{"baseline", "-o", filepath.Join(t.TempDir(), "b.yaml")},
 		{"survey"},
 		{"inspect"},
 	} {
-		out, code := runIn(t, bin, root, append(args, "./empty/...", "./p")...)
+		out, code := runBinary(t, binary, root, append(args, "./empty/...", "./p")...)
 		want := `declscope ` + args[0] + `: warning: "./empty/..." matched no packages`
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("%v: exited %d, want 0 and %q:\n%s", args, code, out, want)
 		}
-		out, code = runIn(t, bin, root, append(args, "./empty/...")...)
+		out, code = runBinary(t, binary, root, append(args, "./empty/...")...)
 		want = "declscope " + args[0] + ": ./empty/... matched no packages"
 		if code != 1 || !strings.Contains(out, want) {
 			t.Errorf("%v: exited %d, want 1 and %q:\n%s", args, code, out, want)
@@ -558,11 +492,11 @@ func TestUnmatchedPatternWarns(t *testing.T) {
 // written fails the run.
 func TestBaselineReportsAFileItCannotWrite(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "p/user.go", "package p\n\nfunc helper() int { return 1 }\n")
-	writeTree(t, root, "p/order.go", "package p\n\nfunc orderRun() int { return helper() }\n\nvar _ = orderRun\n")
-	writeTree(t, root, "blocker", "")
-	out, code := runIn(t, bin, root, "baseline", "-o", filepath.Join(root, "blocker", "b.yaml"), "./...")
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "p/user.go", "package p\n\nfunc helper() int { return 1 }\n")
+	writeModuleFile(t, root, "p/order.go", "package p\n\nfunc orderRun() int { return helper() }\n\nvar _ = orderRun\n")
+	writeModuleFile(t, root, "blocker", "")
+	out, code := runBinary(t, binary, root, "baseline", "-o", filepath.Join(root, "blocker", "b.yaml"), "./...")
 	if code != 1 || !strings.Contains(out, "declscope baseline:") {
 		t.Errorf("exited %d, want 1 with the write error:\n%s", code, out)
 	}
@@ -573,9 +507,9 @@ func TestBaselineReportsAFileItCannotWrite(t *testing.T) {
 // not the code, and the baseline written without them would be wrong.
 func TestBaselineRefusesAPackageThatDoesNotCompile(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "p/p.go", "package p\n\nfunc broken() int { return \"x\" }\n")
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "p/p.go", "package p\n\nfunc broken() int { return \"x\" }\n")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 1 || !strings.Contains(out, "packages contain errors") {
 		t.Errorf("exited %d, want 1 with the refusal:\n%s", code, out)
 	}
@@ -586,20 +520,20 @@ func TestBaselineRefusesAPackageThatDoesNotCompile(t *testing.T) {
 // entry would outlive the directive.
 func TestBaselineLeavesOutWhatAnIgnoreAnswers(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "p/user.go", "package p\n\n//declscope:ignore boundary\nfunc helper() int { return 1 }\n")
-	writeTree(t, root, "p/order.go", "package p\n\nfunc orderRun() int { return helper() }\n\nvar _ = orderRun\n")
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "p/user.go", "package p\n\n//declscope:ignore boundary\nfunc helper() int { return 1 }\n")
+	writeModuleFile(t, root, "p/order.go", "package p\n\nfunc orderRun() int { return helper() }\n\nvar _ = orderRun\n")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 0 || !strings.Contains(out, "recorded 0 violation(s)") {
 		t.Errorf("exited %d, want 0 with nothing recorded:\n%s", code, out)
 	}
 }
 
-// shrinkPackage is an internal package with a boundary and a qualify violation
+// baselineShrinkPackage is an internal package with a boundary and a qualify violation
 // on helper, and three declarations nothing outside it uses: one in a core
 // file, one in a file named with //declscope:namespace, and a field. cmd/use
 // uses NewBox, which keeps Box exported, and leaves Field unused.
-var shrinkPackage = map[string]string{
+var baselineShrinkPackage = map[string]string{
 	"user.go":   "package x\n\nfunc helper() int { return 1 }\n",
 	"order.go":  "package x\n\nfunc orderRun() int { return helper() }\n\nvar _ = orderRun\n",
 	"core.go":   "//declscope:core\n\npackage x\n\nfunc CoreThing() {}\n",
@@ -615,14 +549,14 @@ var shrinkPackage = map[string]string{
 // count includes shrink's entries. Both tools are then silent.
 func TestBaselineRecordsShrinkWithTheAnalyzer(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
-	for name, body := range shrinkPackage {
-		writeTree(t, root, filepath.Join("internal/app", name), body)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
+	for name, body := range baselineShrinkPackage {
+		writeModuleFile(t, root, filepath.Join("internal/app", name), body)
 	}
-	writeTree(t, root, "cmd/use/main.go", "package main\n\nimport x \"example.com/m/internal/app\"\n\nfunc main() { _ = x.NewBox() }\n")
+	writeModuleFile(t, root, "cmd/use/main.go", "package main\n\nimport x \"example.com/m/internal/app\"\n\nfunc main() { _ = x.NewBox() }\n")
 
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 0 || !strings.Contains(out, "recorded 5 violation(s)") {
 		t.Fatalf("exit %d, want 5 recorded, 2 from the analyzer and 3 from shrink:\n%s", code, out)
 	}
@@ -651,8 +585,8 @@ func TestBaselineRecordsShrinkWithTheAnalyzer(t *testing.T) {
 		t.Errorf("the baseline is not the expected file, want its entries to read:\n%s\ngot:\n%s", want, got)
 	}
 
-	assertSuppressed(t, bin, root)
-	if out, code := runIn(t, bin, root, "shrink"); code != 0 || out != "" {
+	assertBaselineSuppresses(t, binary, root)
+	if out, code := runBinary(t, binary, root, "shrink"); code != 0 || out != "" {
 		t.Errorf("shrink with the baseline: exit %d, want silence:\n%s", code, out)
 	}
 }
@@ -664,38 +598,38 @@ func TestBaselineRecordsShrinkWithTheAnalyzer(t *testing.T) {
 // entry into one file instead.
 func TestBaselinePlacesShrinkPerPackage(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n")
-	writeTree(t, root, "deep/.declscope-baseline.yaml", "")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n")
+	writeModuleFile(t, root, "deep/.declscope-baseline.yaml", "")
 	pkgs := map[string]string{
 		".declscope-baseline.yaml":      "internal/top",
 		"sub/sub-baseline.yaml":         "sub/internal/inner",
 		"deep/.declscope-baseline.yaml": "deep/internal/inner",
 	}
 	for _, dir := range pkgs {
-		writeTree(t, root, filepath.Join(dir, "lonely.go"), "package inner\n\nfunc Lonely() {}\n")
+		writeModuleFile(t, root, filepath.Join(dir, "lonely.go"), "package inner\n\nfunc Lonely() {}\n")
 	}
 
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
 	for file, dir := range pkgs {
-		set := load(t, filepath.Join(root, file))
+		set := loadBaseline(t, filepath.Join(root, file))
 		key := baseline.Key{Package: "example.com/m/" + dir, Rule: "overexported", Namespace: "lonely", Decl: "Lonely"}
 		if !set.Has(key) || set.Len() != 1 {
 			t.Errorf("%s holds %d entries, want exactly %+v", file, set.Len(), key)
 		}
 	}
-	assertSuppressed(t, bin, root)
-	if out, code := runIn(t, bin, root, "shrink"); code != 0 || out != "" {
+	assertBaselineSuppresses(t, binary, root)
+	if out, code := runBinary(t, binary, root, "shrink"); code != 0 || out != "" {
 		t.Errorf("shrink with the baselines: exit %d, want silence:\n%s", code, out)
 	}
 
 	one := filepath.Join(t.TempDir(), "one.yaml")
-	if out, code := runIn(t, bin, root, "baseline", "-o", one, "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "-o", one, "./..."); code != 0 {
 		t.Fatalf("baseline -o: exit %d:\n%s", code, out)
 	}
-	set := load(t, one)
+	set := loadBaseline(t, one)
 	for _, dir := range pkgs {
 		if !set.Has(baseline.Key{Package: "example.com/m/" + dir, Rule: "overexported", Namespace: "lonely", Decl: "Lonely"}) {
 			t.Errorf("-o lacks the entry of %s", dir)
@@ -706,59 +640,50 @@ func TestBaselinePlacesShrinkPerPackage(t *testing.T) {
 	}
 }
 
-// extTest is an external test package beside twoFiles, with a boundary
+// baselineExtTest is an external test package beside baselineTwoFiles, with a boundary
 // violation of its own. Its import path ends in _test, so -merge has to count
 // it as loaded with the package it tests.
-var extTest = map[string]string{
+var baselineExtTest = map[string]string{
 	"ext_user_test.go":  "package x_test\n\nfunc extHelper() int { return 1 }\n",
 	"ext_order_test.go": "package x_test\n\nimport \"testing\"\n\nfunc TestExt(t *testing.T) { _ = extHelper() }\n",
 }
 
-// mergeModule lays out a/, with twoFiles and extTest, and internal/b/, with
-// twoFiles and an exported declaration nothing uses, which shrink reports.
-func mergeModule(t *testing.T) string {
+// mergeBaselineModule lays out a/, with baselineTwoFiles and baselineExtTest,
+// and internal/b/, with baselineTwoFiles and an exported declaration nothing
+// uses, which shrink reports.
+func mergeBaselineModule(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
-	for name, body := range twoFiles {
-		writeTree(t, root, filepath.Join("a", name), body)
-		writeTree(t, root, filepath.Join("internal/b", name), body)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
+	for name, body := range baselineTwoFiles {
+		writeModuleFile(t, root, filepath.Join("a", name), body)
+		writeModuleFile(t, root, filepath.Join("internal/b", name), body)
 	}
-	for name, body := range extTest {
-		writeTree(t, root, filepath.Join("a", name), body)
+	for name, body := range baselineExtTest {
+		writeModuleFile(t, root, filepath.Join("a", name), body)
 	}
-	writeTree(t, root, "internal/b/lonely.go", "package x\n\nfunc Lonely() {}\n")
+	writeModuleFile(t, root, "internal/b/lonely.go", "package x\n\nfunc Lonely() {}\n")
 	return root
-}
-
-// readFile returns the file's content, failing the test if it cannot be read.
-func readFile(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
 }
 
 // TestBaselineNarrowPatternWithoutMerge pins the default: the file is
 // regenerated from the loaded packages alone, so a narrower pattern drops the
 // entries of every other package, and the analyzer reports them again.
 func TestBaselineNarrowPatternWithoutMerge(t *testing.T) {
-	root := mergeModule(t)
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	root := mergeBaselineModule(t)
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	if out, code := runIn(t, bin, root, "baseline", "./a"); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "./a"); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	for _, k := range load(t, filepath.Join(root, ".declscope-baseline.yaml")).Keys() {
+	for _, k := range loadBaseline(t, filepath.Join(root, ".declscope-baseline.yaml")).Keys() {
 		if k.Package != "example.com/m/a" && k.Package != "example.com/m/a_test" {
 			t.Errorf("without -merge, ./a kept the entry %+v", k)
 		}
 	}
-	if out, code := runIn(t, bin, root, "./..."); code == 0 || !strings.Contains(out, filepath.Join("internal", "b")) {
+	if out, code := runBinary(t, binary, root, "./..."); code == 0 || !strings.Contains(out, filepath.Join("internal", "b")) {
 		t.Errorf("want internal/b reported again: exit %d\n%s", code, out)
 	}
 }
@@ -769,18 +694,18 @@ func TestBaselineNarrowPatternWithoutMerge(t *testing.T) {
 // shrink's alike, and shrink's under -shrink=false too, since that run
 // regenerates none of them.
 func TestBaselineMergeKeepsUnloadedPackages(t *testing.T) {
-	root := mergeModule(t)
+	root := mergeBaselineModule(t)
 	path := filepath.Join(root, ".declscope-baseline.yaml")
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	full := readFile(t, path)
+	full := readModuleFile(t, path)
 	for _, k := range []baseline.Key{
 		{Package: "example.com/m/a_test", Rule: "boundary", Namespace: "extUser", Decl: "extHelper"},
 		{Package: "example.com/m/internal/b", Rule: "overexported", Namespace: "lonely", Decl: "Lonely"},
 	} {
-		if !load(t, path).Has(k) {
+		if !loadBaseline(t, path).Has(k) {
 			t.Fatalf("the full run does not record %+v:\n%s", k, full)
 		}
 	}
@@ -791,14 +716,14 @@ func TestBaselineMergeKeepsUnloadedPackages(t *testing.T) {
 		{"baseline", "-merge", "-shrink=false", "./internal/b"},
 		{"baseline", "-merge", "./..."},
 	} {
-		got, code := runIn(t, bin, root, args...)
+		got, code := runBinary(t, binary, root, args...)
 		if code != 0 {
 			t.Fatalf("%v: exit %d:\n%s", args, code, got)
 		}
 		if got != out {
 			t.Errorf("%v reported\n%s\nwant the full run's\n%s", args, got, out)
 		}
-		if after := readFile(t, path); after != full {
+		if after := readModuleFile(t, path); after != full {
 			t.Errorf("%v changed an unchanged baseline:\n--- before ---\n%s\n--- after ---\n%s", args, full, after)
 		}
 	}
@@ -808,10 +733,10 @@ func TestBaselineMergeKeepsUnloadedPackages(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "a", "ext_order_test.go")); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := runIn(t, bin, root, "baseline", "-merge", "./a"); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "-merge", "./a"); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	set := load(t, path)
+	set := loadBaseline(t, path)
 	for _, k := range set.Keys() {
 		if k.Package == "example.com/m/a_test" {
 			t.Errorf("the fixed entry %+v survived", k)
@@ -826,8 +751,8 @@ func TestBaselineMergeKeepsUnloadedPackages(t *testing.T) {
 			t.Errorf("-merge ./a lost %+v", k)
 		}
 	}
-	assertSuppressed(t, bin, root)
-	if out, code := runIn(t, bin, root, "shrink"); code != 0 || out != "" {
+	assertBaselineSuppresses(t, binary, root)
+	if out, code := runBinary(t, binary, root, "shrink"); code != 0 || out != "" {
 		t.Errorf("shrink with the baseline: exit %d, want silence:\n%s", code, out)
 	}
 }
@@ -839,45 +764,45 @@ func TestBaselineMergeKeepsUnloadedPackages(t *testing.T) {
 // -merge the same file is replaced, as before.
 func TestBaselineMergeRefusesAnUnparsableFile(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
-	writeTree(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n"+qualifyOn)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
+	writeModuleFile(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n"+baselineQualifyOn)
 	for _, pkg := range []string{"a", "sub/inner"} {
-		for name, body := range twoFiles {
-			writeTree(t, root, filepath.Join(pkg, name), body)
+		for name, body := range baselineTwoFiles {
+			writeModuleFile(t, root, filepath.Join(pkg, name), body)
 		}
 	}
 	const corrupt = "packages:\n  x:\n    boundary:\n      user: [helper]\nbogus: 1\n"
-	writeTree(t, root, ".declscope-baseline.yaml", corrupt)
+	writeModuleFile(t, root, ".declscope-baseline.yaml", corrupt)
 
-	out, code := runIn(t, bin, root, "baseline", "-merge", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "-merge", "./...")
 	if code != 1 || !strings.Contains(out, ".declscope-baseline.yaml cannot be parsed: ") || !strings.Contains(out, "bogus") ||
 		!strings.Contains(out, "; run without -merge to replace it\n") || strings.Contains(out, "regenerate") {
 		t.Errorf("exited %d, want 1 naming the parse error with one piece of advice:\n%s", code, out)
 	}
-	if got := readFile(t, filepath.Join(root, ".declscope-baseline.yaml")); got != corrupt {
+	if got := readModuleFile(t, filepath.Join(root, ".declscope-baseline.yaml")); got != corrupt {
 		t.Errorf("-merge rewrote a file it could not parse:\n%s", got)
 	}
 	if _, err := os.Stat(filepath.Join(root, "sub", "sub-baseline.yaml")); err == nil {
 		t.Error("a refused -merge wrote the nested baseline")
 	}
 
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatalf("without -merge the corrupt file should be replaced: exit %d\n%s", code, out)
 	}
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 }
 
 // TestBaselineMergeReportsAFileItCannotRead checks that a target -merge
 // cannot read is named as such, without the advice to run without -merge:
 // that run cannot write the file either.
 func TestBaselineMergeReportsAFileItCannotRead(t *testing.T) {
-	root := mergeModule(t)
+	root := mergeBaselineModule(t)
 	dir := filepath.Join(root, "dir.yaml")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, code := runIn(t, bin, root, "baseline", "-merge", "-o", dir, "./...")
+	out, code := runBinary(t, binary, root, "baseline", "-merge", "-o", dir, "./...")
 	if code != 1 || !strings.Contains(out, "declscope baseline: "+dir+" cannot be read: ") || strings.Contains(out, "without -merge") {
 		t.Errorf("exited %d, want 1 naming the file that cannot be read, with no advice:\n%s", code, out)
 	}
@@ -886,22 +811,22 @@ func TestBaselineMergeReportsAFileItCannotRead(t *testing.T) {
 // TestBaselineMergeWithO checks that -merge reads the file -o names, which
 // every loaded package resolves to.
 func TestBaselineMergeWithO(t *testing.T) {
-	root := mergeModule(t)
+	root := mergeBaselineModule(t)
 	one := filepath.Join(t.TempDir(), "one.yaml")
-	if out, code := runIn(t, bin, root, "baseline", "-o", one, "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "-o", one, "./..."); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	full := readFile(t, one)
-	if out, code := runIn(t, bin, root, "baseline", "-o", one, "-merge", "./a"); code != 0 {
+	full := readModuleFile(t, one)
+	if out, code := runBinary(t, binary, root, "baseline", "-o", one, "-merge", "./a"); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	if got := readFile(t, one); got != full {
+	if got := readModuleFile(t, one); got != full {
 		t.Errorf("-o with -merge changed an unchanged baseline:\n--- before ---\n%s\n--- after ---\n%s", full, got)
 	}
-	if out, code := runIn(t, bin, root, "baseline", "-o", one, "./a"); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "-o", one, "./a"); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	if load(t, one).Has(baseline.Key{Package: "example.com/m/internal/b", Rule: "boundary", Namespace: "user", Decl: "helper"}) {
+	if loadBaseline(t, one).Has(baseline.Key{Package: "example.com/m/internal/b", Rule: "boundary", Namespace: "user", Decl: "helper"}) {
 		t.Error("-o without -merge kept the entries of a package ./a does not load")
 	}
 }
@@ -911,38 +836,38 @@ func TestBaselineMergeWithO(t *testing.T) {
 // loaded package resolves to is not written at all.
 func TestBaselineMergeWithNestedTargets(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, ".declscope.yaml", qualifyOn)
-	writeTree(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n"+qualifyOn)
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, ".declscope.yaml", baselineQualifyOn)
+	writeModuleFile(t, root, "sub/.declscope.yaml", "baseline: sub-baseline.yaml\n"+baselineQualifyOn)
 	for _, pkg := range []string{"a", "c", "sub/inner", "sub/other"} {
-		for name, body := range twoFiles {
-			writeTree(t, root, filepath.Join(pkg, name), body)
+		for name, body := range baselineTwoFiles {
+			writeModuleFile(t, root, filepath.Join(pkg, name), body)
 		}
 	}
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
 	top := filepath.Join(root, ".declscope-baseline.yaml")
 	sub := filepath.Join(root, "sub", "sub-baseline.yaml")
-	wantTop, wantSub := readFile(t, top), readFile(t, sub)
+	wantTop, wantSub := readModuleFile(t, top), readModuleFile(t, sub)
 
 	for _, patterns := range [][]string{{"./sub/inner"}, {"./a"}, {"./a", "./sub/other"}} {
 		args := append([]string{"baseline", "-merge"}, patterns...)
-		out, code := runIn(t, bin, root, args...)
+		out, code := runBinary(t, binary, root, args...)
 		if code != 0 {
 			t.Fatalf("%v: exit %d:\n%s", args, code, out)
 		}
-		if got := readFile(t, top); got != wantTop {
+		if got := readModuleFile(t, top); got != wantTop {
 			t.Errorf("%v changed the root baseline:\n%s", args, got)
 		}
-		if got := readFile(t, sub); got != wantSub {
+		if got := readModuleFile(t, sub); got != wantSub {
 			t.Errorf("%v changed the nested baseline:\n%s", args, got)
 		}
 		if patterns[0] == "./sub/inner" && strings.Contains(out, "in "+top) {
 			t.Errorf("%v wrote the root baseline, which no loaded package resolves to:\n%s", args, out)
 		}
 	}
-	assertSuppressed(t, bin, root)
+	assertBaselineSuppresses(t, binary, root)
 }
 
 // TestBaselineMergeKeepsWhatShrinkLeftUnjudged pins that a package shrink
@@ -952,36 +877,36 @@ func TestBaselineMergeWithNestedTargets(t *testing.T) {
 // the tree while a nested ext/ also exists.
 func TestBaselineMergeKeepsWhatShrinkLeftUnjudged(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "m")
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
-	writeTree(t, root, "internal/a/a.go", "package a\n\nfunc Used() {}\n\nfunc Unused() {}\n")
-	writeTree(t, root, "cmd/c/main.go", "package main\n\nimport \"example.com/m/internal/a\"\n\nfunc main() { a.Used() }\n")
-	writeTree(t, root, "ext/go.mod", "module example.com/m/ext\n\ngo 1.25\n\nrequire example.com/m v0.0.0\n\nreplace example.com/m => ../\n")
-	writeTree(t, root, "ext/e.go", "package ext\n\nimport \"example.com/m/internal/a\"\n\nfunc Run() { a.Used() }\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n")
+	writeModuleFile(t, root, "internal/a/a.go", "package a\n\nfunc Used() {}\n\nfunc Unused() {}\n")
+	writeModuleFile(t, root, "cmd/c/main.go", "package main\n\nimport \"example.com/m/internal/a\"\n\nfunc main() { a.Used() }\n")
+	writeModuleFile(t, root, "ext/go.mod", "module example.com/m/ext\n\ngo 1.25\n\nrequire example.com/m v0.0.0\n\nreplace example.com/m => ../\n")
+	writeModuleFile(t, root, "ext/e.go", "package ext\n\nimport \"example.com/m/internal/a\"\n\nfunc Run() { a.Used() }\n")
 	path := filepath.Join(root, ".declscope-baseline.yaml")
 	unused := baseline.Key{Package: "example.com/m/internal/a", Rule: "overexported", Namespace: "a", Decl: "Unused"}
 
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 || !load(t, path).Has(unused) {
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 || !loadBaseline(t, path).Has(unused) {
 		t.Fatalf("exit %d, want %+v recorded:\n%s", code, unused, out)
 	}
-	full := readFile(t, path)
+	full := readModuleFile(t, path)
 
-	writeTree(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n\nrequire example.com/m/ext v0.0.0\n\nreplace example.com/m/ext => ../extcopy\n")
-	writeTree(t, filepath.Dir(root), "extcopy/go.mod", "module example.com/m/ext\n\ngo 1.25\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/m\n\ngo 1.25\n\nrequire example.com/m/ext v0.0.0\n\nreplace example.com/m/ext => ../extcopy\n")
+	writeModuleFile(t, filepath.Dir(root), "extcopy/go.mod", "module example.com/m/ext\n\ngo 1.25\n")
 	const note = "declscope baseline: not judged: example.com/m/internal/a: the build uses example.com/m/ext from "
 
-	out, code := runIn(t, bin, root, "baseline", "-merge", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "-merge", "./...")
 	if code != 0 || !strings.Contains(out, note) {
 		t.Errorf("-merge: exit %d, want 0 naming internal/a as not judged:\n%s", code, out)
 	}
-	if got := readFile(t, path); got != full {
+	if got := readModuleFile(t, path); got != full {
 		t.Errorf("-merge dropped the entries of a package shrink did not judge:\n--- before ---\n%s\n--- after ---\n%s", full, got)
 	}
 
-	out, code = runIn(t, bin, root, "baseline", "./...")
+	out, code = runBinary(t, binary, root, "baseline", "./...")
 	if code != 0 || !strings.Contains(out, note) {
 		t.Errorf("without -merge: exit %d, want 0 naming internal/a as not judged:\n%s", code, out)
 	}
-	if load(t, path).Has(unused) {
+	if loadBaseline(t, path).Has(unused) {
 		t.Error("without -merge the file kept an entry this run did not record")
 	}
 }
@@ -990,10 +915,10 @@ func TestBaselineMergeKeepsWhatShrinkLeftUnjudged(t *testing.T) {
 // shrink does not judge for lying outside the main module, as shrink does.
 func TestBaselineCountsPackagesOutside(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "internal/a/a.go", "package a\n\nfunc Lonely() {}\n")
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "internal/a/a.go", "package a\n\nfunc Lonely() {}\n")
 	one := filepath.Join(t.TempDir(), "one.yaml")
-	out, code := runIn(t, bin, root, "baseline", "-o", one, "errors", "./...")
+	out, code := runBinary(t, binary, root, "baseline", "-o", one, "errors", "./...")
 	if code != 0 || !strings.Contains(out, "declscope baseline: not judged: 1 package(s) outside the main module\n") {
 		t.Fatalf("exit %d, want one line counting errors:\n%s", code, out)
 	}

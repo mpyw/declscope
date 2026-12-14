@@ -14,9 +14,9 @@ func TestLineDirectiveIgnore(t *testing.T) {
 	for name, line := range map[string]string{"with //line": "//line x.tmpl:1\n", "without": ""} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeTree(t, dir, "go.mod", testModule)
-			writeTree(t, dir, "p/x.go", "//declscope:ignore\n\npackage p\n\n"+line+"//declscope:bogus\nfunc run() {}\n")
-			if out, code := runIn(t, bin, dir, "./..."); code != 0 || out != "" {
+			writeModuleFile(t, dir, "go.mod", testModule)
+			writeModuleFile(t, dir, "p/x.go", "//declscope:ignore\n\npackage p\n\n"+line+"//declscope:bogus\nfunc run() {}\n")
+			if out, code := runBinary(t, binary, dir, "./..."); code != 0 || out != "" {
 				t.Errorf("exit %d, want 0 and no output:\n%s", code, out)
 			}
 		})
@@ -29,11 +29,11 @@ func TestLineDirectiveIgnore(t *testing.T) {
 // second run reports nothing.
 func TestLineDirectiveFix(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, "go.mod", testModule)
-	writeTree(t, dir, "p/order.go", "package p\n\nfunc orderRead() bool { return UserMake().flag }\n\nvar _ = orderRead\n")
-	writeTree(t, dir, "p/user.go", "package p\n\n//line user.tmpl:1\ntype kept struct{ flag bool }\n\nfunc UserMake() kept { return kept{flag: true} }\n")
+	writeModuleFile(t, dir, "go.mod", testModule)
+	writeModuleFile(t, dir, "p/order.go", "package p\n\nfunc orderRead() bool { return UserMake().flag }\n\nvar _ = orderRead\n")
+	writeModuleFile(t, dir, "p/user.go", "package p\n\n//line user.tmpl:1\ntype kept struct{ flag bool }\n\nfunc UserMake() kept { return kept{flag: true} }\n")
 
-	runIn(t, bin, dir, "-fix", "./...")
+	runBinary(t, binary, dir, "-fix", "./...")
 	got, err := os.ReadFile(filepath.Join(dir, "p/user.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestLineDirectiveFix(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("-fix wrote:\n%s\nwant:\n%s", got, want)
 	}
-	if out, code := runIn(t, bin, dir, "./..."); code != 0 || out != "" {
+	if out, code := runBinary(t, binary, dir, "./..."); code != 0 || out != "" {
 		t.Errorf("after -fix: exit %d, want 0 and no output:\n%s", code, out)
 	}
 }

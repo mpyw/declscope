@@ -17,19 +17,19 @@ import (
 func shrinkModule(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "internal/a/a.go", "package a\n\n"+
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "internal/a/a.go", "package a\n\n"+
 		"func Lonely() int { return 1 }\n\n"+
 		"func Used() int { return Lonely() + Taken() }\n\n"+
 		"func Taken() int { return taken() }\n\n"+
 		"func taken() int { return 0 }\n")
-	writeTree(t, root, "b/b.go", "package b\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.Used()\n")
+	writeModuleFile(t, root, "b/b.go", "package b\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.Used()\n")
 	return root
 }
 
 func TestShrinkReports(t *testing.T) {
 	root := shrinkModule(t)
-	out, code := runIn(t, bin, root, "shrink")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 3 {
 		t.Fatalf("exit %d, want 3 for a report:\n%s", code, out)
 	}
@@ -48,7 +48,7 @@ func TestShrinkReports(t *testing.T) {
 
 func TestShrinkFix(t *testing.T) {
 	root := shrinkModule(t)
-	out, code := runIn(t, bin, root, "shrink", "-fix")
+	out, code := runBinary(t, binary, root, "shrink", "-fix")
 	// The withheld report is still printed, so the run still reports.
 	if code != 3 || strings.Contains(out, "Lonely") || !strings.Contains(out, "Taken") {
 		t.Fatalf("exit %d, want 3 with only the withheld report left:\n%s", code, out)
@@ -77,7 +77,7 @@ func TestShrinkFixFailure(t *testing.T) {
 	if err := os.Chmod(filepath.Join(root, "internal/a/a.go"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	out, code := runIn(t, bin, root, "shrink", "-fix")
+	out, code := runBinary(t, binary, root, "shrink", "-fix")
 	if code != 1 || !strings.Contains(out, "declscope shrink:") || !strings.Contains(out, "permission denied") {
 		t.Fatalf("exit %d, want a refusal naming the write error:\n%s", code, out)
 	}
@@ -87,11 +87,11 @@ func TestShrinkFixFailure(t *testing.T) {
 // what is loaded: package b still counts as a user of a.Used.
 func TestShrinkPatterns(t *testing.T) {
 	root := shrinkModule(t)
-	out, code := runIn(t, bin, filepath.Join(root, "b"), "shrink", ".")
+	out, code := runBinary(t, binary, filepath.Join(root, "b"), "shrink", ".")
 	if code != 0 || out != "" {
 		t.Fatalf("exit %d, want a silent run for a package with nothing to report:\n%s", code, out)
 	}
-	out, code = runIn(t, bin, filepath.Join(root, "internal/a"), "shrink", ".")
+	out, code = runBinary(t, binary, filepath.Join(root, "internal/a"), "shrink", ".")
 	if code != 3 || strings.Contains(out, "Used") {
 		t.Fatalf("exit %d, want a.Used counted as used by b though b is not named:\n%s", code, out)
 	}
@@ -103,8 +103,8 @@ func TestShrinkPatterns(t *testing.T) {
 // absolute position, not by the go command's build output.
 func TestShrinkRefusesTypeErrors(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "c/c.go", "package c\n\nvar _ int = \"x\"\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "c/c.go", "package c\n\nvar _ int = \"x\"\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 1 || !strings.Contains(out, "do not type-check") {
 		t.Fatalf("exit %d, want a refusal naming the type error:\n%s", code, out)
 	}
@@ -115,20 +115,20 @@ func TestShrinkRefusesTypeErrors(t *testing.T) {
 
 func TestShrinkRefusesOutsideAModule(t *testing.T) {
 	dir := t.TempDir()
-	out, code := runIn(t, bin, dir, "shrink")
+	out, code := runBinary(t, binary, dir, "shrink")
 	if code != 1 || !strings.Contains(out, "declscope shrink:") {
 		t.Fatalf("exit %d, want a refusal:\n%s", code, out)
 	}
 	// fmt resolves without a module, so the refusal comes from looking for
 	// one. go list -m answers command-line-arguments there, with no directory.
-	out, code = runIn(t, bin, dir, "shrink", "fmt")
+	out, code = runBinary(t, binary, dir, "shrink", "fmt")
 	if code != 1 || !strings.Contains(out, "declscope shrink: not inside a module") {
 		t.Fatalf("exit %d, want a refusal naming the missing module:\n%s", code, out)
 	}
 }
 
 func TestShrinkUsage(t *testing.T) {
-	out, code := runIn(t, bin, t.TempDir(), "shrink", "-h")
+	out, code := runBinary(t, binary, t.TempDir(), "shrink", "-h")
 	if code != 0 || !strings.Contains(out, "Usage: declscope shrink") || !strings.Contains(out, "-fix") {
 		t.Fatalf("exit %d, want the usage and the flags:\n%s", code, out)
 	}
@@ -139,21 +139,21 @@ func TestShrinkUsage(t *testing.T) {
 // run sees, not one it must stand down for.
 func TestShrinkWorkspace(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/root\n\ngo 1.25\n")
-	writeTree(t, root, "internal/a/a.go", "package a\n\nfunc Used() {}\n\nfunc Unused() {}\n")
-	writeTree(t, root, "tool/go.mod", "module example.com/root/tool\n\ngo 1.25\n\nrequire example.com/root v0.0.0\n")
-	writeTree(t, root, "tool/main.go", "package main\n\nimport \"example.com/root/internal/a\"\n\nfunc main() { a.Used() }\n")
-	writeTree(t, root, "other/go.mod", "module example.com/other\n\ngo 1.25\n")
-	writeTree(t, root, "other/internal/o/o.go", "package o\n\nfunc Lone() {}\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/root\n\ngo 1.25\n")
+	writeModuleFile(t, root, "internal/a/a.go", "package a\n\nfunc Used() {}\n\nfunc Unused() {}\n")
+	writeModuleFile(t, root, "tool/go.mod", "module example.com/root/tool\n\ngo 1.25\n\nrequire example.com/root v0.0.0\n")
+	writeModuleFile(t, root, "tool/main.go", "package main\n\nimport \"example.com/root/internal/a\"\n\nfunc main() { a.Used() }\n")
+	writeModuleFile(t, root, "other/go.mod", "module example.com/other\n\ngo 1.25\n")
+	writeModuleFile(t, root, "other/internal/o/o.go", "package o\n\nfunc Lone() {}\n")
 
 	// Without the workspace, tool is a nested module this run does not load.
-	out, code := runIn(t, bin, root, "shrink")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 0 || !strings.Contains(out, "the nested module example.com/root/tool may import it") {
 		t.Fatalf("exit %d, want internal/a unjudged over the nested module:\n%s", code, out)
 	}
 
-	writeTree(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./tool\n\t./other\n)\n")
-	out, code = runIn(t, bin, root, "shrink", "./...", "./other/...")
+	writeModuleFile(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./tool\n\t./other\n)\n")
+	out, code = runBinary(t, binary, root, "shrink", "./...", "./other/...")
 	if code != 3 {
 		t.Fatalf("exit %d, want 3 for a report:\n%s", code, out)
 	}
@@ -175,13 +175,13 @@ func TestShrinkWorkspace(t *testing.T) {
 // would let a typo in CI check nothing.
 func TestShrinkPatternErrors(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "sub/go.mod", "module example.com/sub\n\ngo 1.25\n")
-	writeTree(t, root, "sub/s.go", "package s\n")
+	writeModuleFile(t, root, "sub/go.mod", "module example.com/sub\n\ngo 1.25\n")
+	writeModuleFile(t, root, "sub/s.go", "package s\n")
 	for pattern, want := range map[string]string{
 		"./nope/...": "pattern ./nope/...: lstat ./nope/: no such file or directory",
 		"./sub/...":  "pattern ./sub/...: directory prefix sub does not contain main module",
 	} {
-		out, code := runIn(t, bin, root, "shrink", pattern)
+		out, code := runBinary(t, binary, root, "shrink", pattern)
 		if code != 1 || !strings.Contains(out, "declscope shrink: "+want) {
 			t.Errorf("%s: exit %d, want 1 with %q:\n%s", pattern, code, want, out)
 		}
@@ -193,12 +193,12 @@ func TestShrinkPatternErrors(t *testing.T) {
 // once none does.
 func TestShrinkUnmatchedPatterns(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "empty/README", "no Go here\n")
-	out, code := runIn(t, bin, root, "shrink", "./empty/...", "./internal/...")
+	writeModuleFile(t, root, "empty/README", "no Go here\n")
+	out, code := runBinary(t, binary, root, "shrink", "./empty/...", "./internal/...")
 	if code != 3 || !strings.Contains(out, `declscope shrink: warning: "./empty/..." matched no packages`) || !strings.Contains(out, "func Lonely is exported") {
 		t.Fatalf("exit %d, want a warning and the report:\n%s", code, out)
 	}
-	out, code = runIn(t, bin, root, "shrink", "./empty/...")
+	out, code = runBinary(t, binary, root, "shrink", "./empty/...")
 	if code != 1 || !strings.Contains(out, "declscope shrink: ./empty/... matched no packages") {
 		t.Fatalf("exit %d, want a refusal:\n%s", code, out)
 	}
@@ -209,8 +209,8 @@ func TestShrinkUnmatchedPatterns(t *testing.T) {
 // resolves it, but the load never read it or its uses.
 func TestShrinkNamesWhatItDoesNotLoad(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "internal/a/testdata/fixture/f.go", "package fixture\n\nfunc Lone() {}\n")
-	out, code := runIn(t, bin, root, "shrink", "./internal/a/testdata/fixture")
+	writeModuleFile(t, root, "internal/a/testdata/fixture/f.go", "package fixture\n\nfunc Lone() {}\n")
+	out, code := runBinary(t, binary, root, "shrink", "./internal/a/testdata/fixture")
 	want := "declscope shrink: not judged: example.com/declscopetest/internal/a/testdata/fixture: ./... leaves it out, so this run does not load it\n"
 	if code != 0 || !strings.Contains(out, want) {
 		t.Fatalf("exit %d, want %q:\n%s", code, want, out)
@@ -222,7 +222,7 @@ func TestShrinkNamesWhatItDoesNotLoad(t *testing.T) {
 // line rather than listed or dropped.
 func TestShrinkCountsPackagesOutside(t *testing.T) {
 	root := shrinkModule(t)
-	out, code := runIn(t, bin, root, "shrink", "fmt", "errors", "./...")
+	out, code := runBinary(t, binary, root, "shrink", "fmt", "errors", "./...")
 	if code != 3 || !strings.Contains(out, "declscope shrink: not judged: 2 package(s) outside the main module\n") || !strings.Contains(out, "func Lonely is exported") {
 		t.Fatalf("exit %d, want the report and one line counting fmt and errors:\n%s", code, out)
 	}
@@ -233,9 +233,9 @@ func TestShrinkCountsPackagesOutside(t *testing.T) {
 // above the module, where this run loads nothing.
 func TestShrinkModuleUnderInternal(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/x/internal/y\n\ngo 1.25\n")
-	writeTree(t, root, "y.go", "package y\n\nfunc Unused() {}\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "go.mod", "module example.com/x/internal/y\n\ngo 1.25\n")
+	writeModuleFile(t, root, "y.go", "package y\n\nfunc Unused() {}\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 0 || !strings.Contains(out, "not judged: example.com/x/internal/y:") || strings.Contains(out, "Unused is exported") {
 		t.Fatalf("exit %d, want nothing judged, and the package named as such:\n%s", code, out)
 	}
@@ -250,16 +250,16 @@ func TestShrinkSkipsWhatGoSkips(t *testing.T) {
 	root := shrinkModule(t)
 	// ignore directives, one for a directory at the root only and one for a
 	// directory of that name anywhere, as go help go.mod describes them.
-	writeTree(t, root, "go.mod", testModule+"\nignore (\n\t./gen\n\tstatic\n)\n")
-	writeTree(t, root, "vendor/modules.txt", "")
-	writeTree(t, root, "vendor/example.com/v/x.go", "package x\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.Lonely\n")
+	writeModuleFile(t, root, "go.mod", testModule+"\nignore (\n\t./gen\n\tstatic\n)\n")
+	writeModuleFile(t, root, "vendor/modules.txt", "")
+	writeModuleFile(t, root, "vendor/example.com/v/x.go", "package x\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.Lonely\n")
 	// A file that does not parse in a directory ./... skips refuses nothing,
 	// as it does not for go vet: no build compiles it.
-	writeTree(t, root, "gen/broken.go", "package gen\n\nthis is not Go\n")
-	writeTree(t, root, "internal/a/testdata/broken.go", "package broken\n\nthis is not Go\n")
+	writeModuleFile(t, root, "gen/broken.go", "package gen\n\nthis is not Go\n")
+	writeModuleFile(t, root, "internal/a/testdata/broken.go", "package broken\n\nthis is not Go\n")
 	// ./gen names the root's gen only, so this one is read as usual.
-	writeTree(t, root, "internal/gen/x.go", "//go:build never\n\npackage gen\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.Taken\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "internal/gen/x.go", "//go:build never\n\npackage gen\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.Taken\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 3 || !strings.Contains(out, "func Lonely is exported, but nothing outside example.com/declscopetest/internal/a uses it\n") {
 		t.Fatalf("exit %d, want Lonely still reported with its fix:\n%s", code, out)
 	}
@@ -274,16 +274,16 @@ func TestShrinkSkipsWhatGoSkips(t *testing.T) {
 // workspace. Neither builds a package, so a.Lonely keeps its fix.
 func TestShrinkSkipsWorkspaceVendor(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", "module example.com/root\n\ngo 1.25\n")
-	writeTree(t, root, "internal/a/a.go", "package a\n\nfunc Used() {}\n\nfunc Lonely() {}\n")
-	writeTree(t, root, "tool/go.mod", "module example.com/root/tool\n\ngo 1.25\n")
-	writeTree(t, root, "tool/main.go", "package main\n\nimport \"example.com/root/internal/a\"\n\nfunc main() { a.Used() }\n")
-	writeTree(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./tool\n)\n")
-	writeTree(t, root, "vendor/modules.txt", "## workspace\n")
+	writeModuleFile(t, root, "go.mod", "module example.com/root\n\ngo 1.25\n")
+	writeModuleFile(t, root, "internal/a/a.go", "package a\n\nfunc Used() {}\n\nfunc Lonely() {}\n")
+	writeModuleFile(t, root, "tool/go.mod", "module example.com/root/tool\n\ngo 1.25\n")
+	writeModuleFile(t, root, "tool/main.go", "package main\n\nimport \"example.com/root/internal/a\"\n\nfunc main() { a.Used() }\n")
+	writeModuleFile(t, root, "go.work", "go 1.25\n\nuse (\n\t.\n\t./tool\n)\n")
+	writeModuleFile(t, root, "vendor/modules.txt", "## workspace\n")
 	lonely := "package main\n\nimport \"example.com/root/internal/a\"\n\nfunc main() { a.Lonely() }\n"
-	writeTree(t, root, "vendor/example.com/v/main.go", lonely)
-	writeTree(t, root, "tool/vendor/x/main.go", lonely)
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "vendor/example.com/v/main.go", lonely)
+	writeModuleFile(t, root, "tool/vendor/x/main.go", lonely)
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 3 || !strings.Contains(out, "func Lonely is exported, but nothing outside example.com/root/internal/a uses it\n") {
 		t.Fatalf("exit %d, want Lonely reported with its fix:\n%s", code, out)
 	}
@@ -296,8 +296,8 @@ func TestShrinkSkipsWorkspaceVendor(t *testing.T) {
 // that does not parse refuses the run: it may name anything.
 func TestShrinkRefusesUnreadableExcludedFile(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "b/b_never.go", "//go:build never\n\npackage b\n\nfunc {\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "b/b_never.go", "//go:build never\n\npackage b\n\nfunc {\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 1 || !strings.Contains(out, "which the build excludes") {
 		t.Fatalf("exit %d, want a refusal naming the file:\n%s", code, out)
 	}
@@ -308,8 +308,8 @@ func TestShrinkRefusesUnreadableExcludedFile(t *testing.T) {
 // depends on that path.
 func TestShrinkRefusesNestedModuleWithoutPath(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "tools/go.mod", "go 1.25\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "tools/go.mod", "go 1.25\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 1 || !strings.Contains(out, "no module path") {
 		t.Fatalf("exit %d, want a refusal naming the go.mod:\n%s", code, out)
 	}
@@ -322,9 +322,9 @@ func TestShrinkNamesSkippedPackages(t *testing.T) {
 	root := shrinkModule(t)
 	// A nested module that imports internal/a but does not type-check, so
 	// whether it uses anything there is unknown.
-	writeTree(t, root, "tools/go.mod", "module example.com/declscopetest/tools\n\ngo 1.25\n\nrequire example.com/declscopetest v0.0.0\n\nreplace example.com/declscopetest => ../\n")
-	writeTree(t, root, "tools/t.go", "package tools\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ string = a.Used()\n")
-	cmd := exec.Command(bin, "shrink")
+	writeModuleFile(t, root, "tools/go.mod", "module example.com/declscopetest/tools\n\ngo 1.25\n\nrequire example.com/declscopetest v0.0.0\n\nreplace example.com/declscopetest => ../\n")
+	writeModuleFile(t, root, "tools/t.go", "package tools\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ string = a.Used()\n")
+	cmd := exec.Command(binary, "shrink")
 	cmd.Dir = root
 	coverEnv(cmd)
 	var stderr strings.Builder
@@ -345,9 +345,9 @@ func TestShrinkNamesSkippedPackages(t *testing.T) {
 // alone, though go vet would reject it.
 func TestShrinkSkipsGitAndAcceptsMissingExamples(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, ".git/x.go", "package x\n\nfunc {\n")
-	writeTree(t, root, "internal/a/a_test.go", "package a\n\nfunc ExampleMissing() {}\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, ".git/x.go", "package x\n\nfunc {\n")
+	writeModuleFile(t, root, "internal/a/a_test.go", "package a\n\nfunc ExampleMissing() {}\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 3 || !strings.Contains(out, "func Lonely is exported, but nothing outside") {
 		t.Fatalf("exit %d, want Lonely reported and nothing refused:\n%s", code, out)
 	}
@@ -355,14 +355,14 @@ func TestShrinkSkipsGitAndAcceptsMissingExamples(t *testing.T) {
 
 func TestShrinkRefusesEmptyModule(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "go.mod", testModule)
+	out, code := runBinary(t, binary, root, "shrink")
 	// ./... names nothing there, so the run stops where go vet does.
 	if code != 1 || !strings.Contains(out, "matched no packages") {
 		t.Fatalf("exit %d, want a refusal for a module with no package:\n%s", code, out)
 	}
 	// fmt names a package, just none of the module's.
-	out, code = runIn(t, bin, root, "shrink", "fmt")
+	out, code = runBinary(t, binary, root, "shrink", "fmt")
 	if code != 1 || !strings.Contains(out, "no package found in the module") {
 		t.Fatalf("exit %d, want a refusal for a module with no package:\n%s", code, out)
 	}
@@ -375,8 +375,8 @@ func TestShrinkSkipsCgo(t *testing.T) {
 		t.Skip("cgo is not enabled")
 	}
 	root := shrinkModule(t)
-	writeTree(t, root, "internal/c/c.go", "package c\n\n// int one(void) { return 1; }\nimport \"C\"\n\nfunc One() int { return int(C.one()) }\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "internal/c/c.go", "package c\n\n// int one(void) { return 1; }\nimport \"C\"\n\nfunc One() int { return int(C.one()) }\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 3 || !strings.Contains(out, "not judged: example.com/declscopetest/internal/c: the package uses cgo") || strings.Contains(out, "func One is") {
 		t.Fatalf("exit %d, want internal/c named as not judged for cgo:\n%s", code, out)
 	}
@@ -390,11 +390,11 @@ func TestShrinkBaseline(t *testing.T) {
 	root := shrinkModule(t)
 	// A member is recorded under its owner, in its file's namespace, as the
 	// analyzer records one.
-	writeTree(t, root, "internal/a/box.go", "package a\n\ntype Box struct{ Field int }\n\nfunc NewBox() Box { return Box{} }\n")
-	writeTree(t, root, "b/box.go", "package b\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.NewBox()\n")
+	writeModuleFile(t, root, "internal/a/box.go", "package a\n\ntype Box struct{ Field int }\n\nfunc NewBox() Box { return Box{} }\n")
+	writeModuleFile(t, root, "b/box.go", "package b\n\nimport \"example.com/declscopetest/internal/a\"\n\nvar _ = a.NewBox()\n")
 	// An ignore that silences nothing is reported, and never recorded.
-	writeTree(t, root, "internal/a/idle.go", "package a\n\n//declscope:ignore overexported // nothing to silence\nfunc idle() {}\n")
-	if out, code := runIn(t, bin, root, "baseline", "./..."); code != 0 {
+	writeModuleFile(t, root, "internal/a/idle.go", "package a\n\n//declscope:ignore overexported // nothing to silence\nfunc idle() {}\n")
+	if out, code := runBinary(t, binary, root, "baseline", "./..."); code != 0 {
 		t.Fatalf("baseline: exit %d:\n%s", code, out)
 	}
 	recorded, err := os.ReadFile(filepath.Join(root, ".declscope-baseline.yaml"))
@@ -409,14 +409,14 @@ func TestShrinkBaseline(t *testing.T) {
 	if strings.Contains(string(recorded), "idle") {
 		t.Errorf("an unused ignore was recorded:\n%s", recorded)
 	}
-	out, code := runIn(t, bin, root, "shrink")
+	out, code := runBinary(t, binary, root, "shrink")
 	if code != 3 || strings.Contains(out, "is exported") || !strings.Contains(out, "unused //declscope:ignore overexported") {
 		t.Fatalf("shrink after baseline: exit %d, want only the unused ignore reported:\n%s", code, out)
 	}
 	if err := os.Remove(filepath.Join(root, "internal/a/idle.go")); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := runIn(t, bin, root, "shrink", "-fix"); code != 0 {
+	if out, code := runBinary(t, binary, root, "shrink", "-fix"); code != 0 {
 		t.Fatalf("shrink -fix after baseline: exit %d:\n%s", code, out)
 	}
 	src, err := os.ReadFile(filepath.Join(root, "internal/a/a.go"))
@@ -426,12 +426,12 @@ func TestShrinkBaseline(t *testing.T) {
 	if !strings.Contains(string(src), "func Lonely() int") {
 		t.Errorf("-fix renamed a baselined declaration:\n%s", src)
 	}
-	writeTree(t, root, "internal/a/fresh.go", "package a\n\nfunc Fresh() {}\n")
-	out, code = runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "internal/a/fresh.go", "package a\n\nfunc Fresh() {}\n")
+	out, code = runBinary(t, binary, root, "shrink")
 	if code != 3 || !strings.Contains(out, "func Fresh is exported") || strings.Contains(out, "Lonely") {
 		t.Fatalf("exit %d, want only the new Fresh reported:\n%s", code, out)
 	}
-	if out, code := runIn(t, bin, root, "baseline", "-shrink=false", "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "-shrink=false", "./..."); code != 0 {
 		t.Fatalf("baseline -shrink=false: exit %d:\n%s", code, out)
 	}
 	recorded, err = os.ReadFile(filepath.Join(root, ".declscope-baseline.yaml"))
@@ -448,10 +448,10 @@ func TestShrinkBaseline(t *testing.T) {
 // ignore silences does: the type it returns cannot be unexported under it.
 func TestShrinkBaselineKeepsWhatABaselinedDeclarationCarries(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "internal/a/a.go", "package a\n\nfunc Make() Box { return Box{} }\n\ntype Box struct{}\n")
-	writeTree(t, root, ".declscope-baseline.yaml", "packages:\n  example.com/declscopetest/internal/a:\n    overexported:\n      a:\n        - Make\n")
-	out, code := runIn(t, bin, root, "shrink")
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "internal/a/a.go", "package a\n\nfunc Make() Box { return Box{} }\n\ntype Box struct{}\n")
+	writeModuleFile(t, root, ".declscope-baseline.yaml", "packages:\n  example.com/declscopetest/internal/a:\n    overexported:\n      a:\n        - Make\n")
+	out, code := runBinary(t, binary, root, "shrink")
 	want := "type Box is exported, but nothing outside example.com/declscopetest/internal/a uses it (no fix: an exported declaration that keeps its name hands it out)"
 	if code != 3 || !strings.Contains(out, want) || strings.Contains(out, "Make") {
 		t.Fatalf("exit %d, want Box kept for the baselined Make:\n%s", code, out)
@@ -463,10 +463,10 @@ func TestShrinkBaselineKeepsWhatABaselinedDeclarationCarries(t *testing.T) {
 // silences something, so it is not reported unused.
 func TestShrinkBaselineAfterIgnore(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, "go.mod", testModule)
-	writeTree(t, root, "internal/a/a.go", "package a\n\n//declscope:ignore overexported // kept for a plugin\nfunc Kept() {}\n")
-	writeTree(t, root, ".declscope-baseline.yaml", "packages:\n  example.com/declscopetest/internal/a:\n    overexported:\n      a:\n        - Kept\n")
-	if out, code := runIn(t, bin, root, "shrink"); code != 0 || out != "" {
+	writeModuleFile(t, root, "go.mod", testModule)
+	writeModuleFile(t, root, "internal/a/a.go", "package a\n\n//declscope:ignore overexported // kept for a plugin\nfunc Kept() {}\n")
+	writeModuleFile(t, root, ".declscope-baseline.yaml", "packages:\n  example.com/declscopetest/internal/a:\n    overexported:\n      a:\n        - Kept\n")
+	if out, code := runBinary(t, binary, root, "shrink"); code != 0 || out != "" {
 		t.Fatalf("exit %d, want nothing reported, the ignore included:\n%s", code, out)
 	}
 }
@@ -475,18 +475,18 @@ func TestShrinkBaselineAfterIgnore(t *testing.T) {
 // names, found through -config as the analyzer finds it.
 func TestShrinkBaselineConfig(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "ci.yaml", "baseline: recorded.yaml\n")
-	if out, code := runIn(t, bin, root, "baseline", "-config", "ci.yaml", "./..."); code != 0 || !strings.Contains(out, "recorded.yaml") {
+	writeModuleFile(t, root, "ci.yaml", "baseline: recorded.yaml\n")
+	if out, code := runBinary(t, binary, root, "baseline", "-config", "ci.yaml", "./..."); code != 0 || !strings.Contains(out, "recorded.yaml") {
 		t.Fatalf("baseline -config: exit %d:\n%s", code, out)
 	}
-	if out, code := runIn(t, bin, root, "shrink", "-config", "ci.yaml"); code != 0 {
+	if out, code := runBinary(t, binary, root, "shrink", "-config", "ci.yaml"); code != 0 {
 		t.Fatalf("shrink -config: exit %d, want the named baseline consulted:\n%s", code, out)
 	}
-	if out, code := runIn(t, bin, root, "shrink"); code != 3 {
+	if out, code := runBinary(t, binary, root, "shrink"); code != 3 {
 		t.Fatalf("shrink without -config: exit %d, want the reports, since no default baseline exists:\n%s", code, out)
 	}
-	writeTree(t, root, "bad.yaml", "rules: [\n")
-	if out, code := runIn(t, bin, root, "shrink", "-config", "bad.yaml"); code != 1 || !strings.Contains(out, "declscope shrink:") {
+	writeModuleFile(t, root, "bad.yaml", "rules: [\n")
+	if out, code := runBinary(t, binary, root, "shrink", "-config", "bad.yaml"); code != 1 || !strings.Contains(out, "declscope shrink:") {
 		t.Fatalf("shrink -config bad.yaml: exit %d, want a refusal:\n%s", code, out)
 	}
 }
@@ -497,15 +497,15 @@ func TestShrinkBaselineConfig(t *testing.T) {
 // shrink.
 func TestShrinkBaselineRefusesWhatShrinkRefuses(t *testing.T) {
 	root := shrinkModule(t)
-	writeTree(t, root, "b/broken.go", "//go:build never\n\npackage b\n\nthis is not Go\n")
-	out, code := runIn(t, bin, root, "baseline", "./...")
+	writeModuleFile(t, root, "b/broken.go", "//go:build never\n\npackage b\n\nthis is not Go\n")
+	out, code := runBinary(t, binary, root, "baseline", "./...")
 	if code != 1 || !strings.Contains(out, "pass -shrink=false to record the analyzer's findings alone") {
 		t.Fatalf("exit %d, want a refusal naming -shrink=false:\n%s", code, out)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".declscope-baseline.yaml")); err == nil {
 		t.Error("a baseline was written though shrink failed")
 	}
-	if out, code := runIn(t, bin, root, "baseline", "-shrink=false", "./..."); code != 0 {
+	if out, code := runBinary(t, binary, root, "baseline", "-shrink=false", "./..."); code != 0 {
 		t.Fatalf("baseline -shrink=false: exit %d:\n%s", code, out)
 	}
 }

@@ -42,7 +42,7 @@ func TestSuggestedFixQualifyOptIn(t *testing.T) {
 		"qualifyfixoptin/on/off": 0,
 	} {
 		results := analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, pkg)
-		if got := qualifyFixCount(results); got != want {
+		if got := countQualifyFixes(results); got != want {
 			t.Errorf("%s: %d qualify fixes offered, want %d", pkg, got, want)
 		}
 	}
@@ -58,15 +58,15 @@ func TestSuggestedFixQualifyFixturesOptIn(t *testing.T) {
 		"fixtestvariant", "fixexcluded", "fixexcludedlinkname", "fixtestexcluded", "fixreflect",
 	} {
 		results := analysistest.Run(t, analysistest.TestData(), declscope.Analyzer, pkg)
-		if qualifyFixCount(results) == 0 {
+		if countQualifyFixes(results) == 0 {
 			t.Errorf("%s offers no qualify fix; its .declscope.yaml needs rules.naming.fix: true", pkg)
 		}
 	}
 }
 
-// qualifyFixCount counts the qualify diagnostics that carry a fix, over every
+// countQualifyFixes counts the qualify diagnostics that carry a fix, over every
 // pass.
-func qualifyFixCount(results []*analysistest.Result) int {
+func countQualifyFixes(results []*analysistest.Result) int {
 	n := 0
 	for _, r := range results {
 		for _, d := range r.Diagnostics {
@@ -175,7 +175,7 @@ func TestSuggestedFixAssembly(t *testing.T) {
 	// One entry per rename offered: whether its pass holds a test file.
 	for pkg, want := range map[string][]bool{"fixasm": {true}, "fixasmignored": nil, "fixasmskipped": {false}} {
 		results := analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, pkg)
-		if got := fixOffers(results, "func "); !slices.Equal(got, want) {
+		if got := fixesOffered(results, "func "); !slices.Equal(got, want) {
 			t.Errorf("%s: renames offered %v, want %v", pkg, got, want)
 		}
 	}
@@ -219,7 +219,7 @@ func TestSuggestedFixTestExcluded(t *testing.T) {
 // for its names rather than deferring to a variant that would also lack it.
 func TestSuggestedFixTestTagged(t *testing.T) {
 	results := analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, "fixtesttagged")
-	if got := fixOffers(results, "func free "); !slices.Equal(got, []bool{true}) {
+	if got := fixesOffered(results, "func free "); !slices.Equal(got, []bool{true}) {
 		t.Errorf("variants offering the rename of free, by whether they hold tests: %v, want [true]", got)
 	}
 }
@@ -229,15 +229,15 @@ func TestSuggestedFixTestTagged(t *testing.T) {
 // file for its names and still offers the rename that file does not disturb.
 func TestSuggestedFixTestTaggedOnly(t *testing.T) {
 	results := analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, "fixtesttaggedonly")
-	if got := fixOffers(results, "func free "); !slices.Equal(got, []bool{false}) {
+	if got := fixesOffered(results, "func free "); !slices.Equal(got, []bool{false}) {
 		t.Errorf("variants offering the rename of free, by whether they hold tests: %v, want [false]", got)
 	}
 }
 
-// fixOffers lists, for each pass that offers a fix on a diagnostic starting
+// fixesOffered lists, for each pass that offers a fix on a diagnostic starting
 // with prefix, whether that pass holds a _test.go file. A golden file pins
 // what a fix writes, but not that some variant offers it at all.
-func fixOffers(results []*analysistest.Result, prefix string) []bool {
+func fixesOffered(results []*analysistest.Result, prefix string) []bool {
 	var offers []bool
 	for _, r := range results {
 		for _, d := range r.Diagnostics {
@@ -431,7 +431,7 @@ func TestSuggestedFixLineDirective(t *testing.T) {
 // name withholds nothing.
 func TestSuggestedFixBaselineRename(t *testing.T) {
 	results := analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, "fixbaselinerename")
-	if got := qualifyFixCount(results); got != 1 {
+	if got := countQualifyFixes(results); got != 1 {
 		t.Errorf("%d qualify fixes offered, want 1, for helper alone", got)
 	}
 }

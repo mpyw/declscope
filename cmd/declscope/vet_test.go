@@ -19,17 +19,17 @@ func TestVetAgreesOnNonGoFiles(t *testing.T) {
 	for _, other := range []string{"x.syso", "x.h"} {
 		t.Run(other, func(t *testing.T) {
 			dir := t.TempDir()
-			writeTree(t, dir, "go.mod", testModule)
-			writeTree(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
+			writeModuleFile(t, dir, "go.mod", testModule)
+			writeModuleFile(t, dir, ".declscope.yaml", "rules:\n  naming:\n    qualify: always\n")
 			// The other file may name add, so it is not renamed.
-			writeTree(t, dir, "p/user.go", "package p\n\nfunc add(a, b int64) int64 { return a + b }\n\nfunc Sum() int64 { return add(1, 2) }\n")
-			writeTree(t, dir, "p/"+other, "")
+			writeModuleFile(t, dir, "p/user.go", "package p\n\nfunc add(a, b int64) int64 { return a + b }\n\nfunc Sum() int64 { return add(1, 2) }\n")
+			writeModuleFile(t, dir, "p/"+other, "")
 			// The other file may be the use, so the directive is not surplus.
-			writeTree(t, dir, "q/user.go", "package q\n\n//declscope:shared\nfunc userHelper() {}\n\nfunc UserRun() { userHelper() }\n")
-			writeTree(t, dir, "q/"+other, "")
+			writeModuleFile(t, dir, "q/user.go", "package q\n\n//declscope:shared\nfunc userHelper() {}\n\nfunc UserRun() { userHelper() }\n")
+			writeModuleFile(t, dir, "q/"+other, "")
 
-			direct, _ := runIn(t, bin, dir, "-json", "./p", "./q")
-			vet, _ := runIn(t, "go", dir, "vet", "-vettool="+bin, "-json", "./p", "./q")
+			direct, _ := runBinary(t, binary, dir, "-json", "./p", "./q")
+			vet, _ := runBinary(t, "go", dir, "vet", "-vettool="+binary, "-json", "./p", "./q")
 			for name, out := range map[string]string{"direct": direct, "go vet": vet} {
 				if !strings.Contains(out, "func add does not carry") {
 					t.Fatalf("%s: the finding the fixture depends on is missing:\n%s", name, out)

@@ -30,7 +30,7 @@ var inspectorModule = map[string]string{
 func TestSubcommandsAnalyzeThroughTheInspector(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range inspectorModule {
-		writeTree(t, root, name, body)
+		writeModuleFile(t, root, name, body)
 	}
 	for _, tc := range []struct {
 		golden string
@@ -45,7 +45,7 @@ func TestSubcommandsAnalyzeThroughTheInspector(t *testing.T) {
 		{"inspect-q.json", []string{"inspect", "-format=json", "./q"}},
 		{"baseline.txt", []string{"baseline", "-o", "baseline.yaml", "./..."}},
 	} {
-		out, _ := runIn(t, bin, root, tc.args...)
+		out, _ := runBinary(t, binary, root, tc.args...)
 		inspectorCompare(t, root, tc.golden, out)
 	}
 	written, err := os.ReadFile(filepath.Join(root, "baseline.yaml"))

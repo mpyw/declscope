@@ -23,21 +23,21 @@ import (
 // for a field of a single-line struct binds to the struct instead of the
 // field.
 
-// strictConfig puts surplus's per-declaration judgment in force, which the
-// default leaves off.
-const strictConfig = "rules:\n  surplus: strict\n"
+// convergenceStrictConfig puts surplus's per-declaration judgment in force,
+// which the default leaves off.
+const convergenceStrictConfig = "rules:\n  surplus: strict\n"
 
-// unusedStrictConfig puts the unused rule's strict judgment in force, whose
-// fix deletes a directive that restates the scope in force.
-const unusedStrictConfig = "rules:\n  unused: strict\n"
+// convergenceUnusedStrictConfig puts the unused rule's strict judgment in
+// force, whose fix deletes a directive that restates the scope in force.
+const convergenceUnusedStrictConfig = "rules:\n  unused: strict\n"
 
-type fixCase struct {
+type convergenceCase struct {
 	name   string
 	config string
 	files  map[string]string
 }
 
-var fixCases = []fixCase{
+var convergenceCases = []convergenceCase{
 	{
 		name:   "boundary and qualify on the same declaration",
 		config: "rules:\n  naming:\n    qualify: ondemand\n    fix: true\n",
@@ -159,7 +159,7 @@ var fixCases = []fixCase{
 	// bind, and it must not leave the enclosing directive binding nothing.
 	{
 		name:   "fields a type's directive widens for nothing, under strict",
-		config: strictConfig,
+		config: convergenceStrictConfig,
 		files: map[string]string{
 			"user.go": "package x\n\n//declscope:shared\ntype account struct {\n\tid int\n\n" +
 				"\t// balance is local.\n\tbalance int\n\tleft, right int\n}\n\n" +
@@ -173,7 +173,7 @@ var fixCases = []fixCase{
 		// type one of whose fields is read outside keeps its scope while its
 		// other field is narrowed alone.
 		name:   "declarations a file's directive widens for nothing, under strict",
-		config: strictConfig,
+		config: convergenceStrictConfig,
 		files: map[string]string{
 			"user.go": "//declscope:shared\n\npackage x\n\n// userShared is called from order.go.\nfunc userShared() int { return userLocal() }\n\n" +
 				"// userLocal is not.\nfunc userLocal() int { return 1 }\n\nvar userA, userB = 1, 2\n\n" +
@@ -186,7 +186,7 @@ var fixCases = []fixCase{
 		// Narrowing the field would leave the directive deciding nothing,
 		// which the unused rule would report, so it gets no fix.
 		name:   "a field whose narrowing would leave the directive unused, under strict",
-		config: strictConfig,
+		config: convergenceStrictConfig,
 		files: map[string]string{
 			"user.go": "package x\n\n//declscope:shared\ntype DTO struct {\n\tName string\n\tseq  int\n}\n\n" +
 				"func userSeq(d DTO) int { return d.seq }\n\nvar _ = userSeq\n",
@@ -197,7 +197,7 @@ var fixCases = []fixCase{
 		// the ones no other namespace reads would then be reported. The same
 		// fix narrows them, in both variants of a package with a test file.
 		name:   "boundary fix on a type whose fields nobody else reads, under strict",
-		config: strictConfig,
+		config: convergenceStrictConfig,
 		files: map[string]string{
 			"user.go": "package x\n\ntype item struct {\n\tshared int\n\n\t// count is local.\n\tcount int\n}\n\n" +
 				"func userCount(i item) int { return i.count }\n\nvar _ = userCount\n",
@@ -258,7 +258,7 @@ var fixCases = []fixCase{
 	// leave every scope where it was, and change no other report.
 	{
 		name:   "redundant directives at every level, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go": "//declscope:private\n\npackage x\n\n// userDoc is documented.\n//\n//declscope:private\nfunc userDoc() int { return 1 }\n\n" +
 				"//declscope:private\ntype userShape struct {\n\t//declscope:private\n\tside int\n\tedge int //declscope:private\n}\n\n" +
@@ -271,7 +271,7 @@ var fixCases = []fixCase{
 		// The spec's private narrows its block's package, so it is kept, and
 		// the file's private, which the spec's shadows, is judged against it.
 		name:   "a spec narrowing its block, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go": "//declscope:private\n\npackage x\n\n//declscope:shared\nvar (\n\t//declscope:private\n\tuserA = 1\n)\n\nvar _ = userA\n",
 		},
@@ -280,7 +280,7 @@ var fixCases = []fixCase{
 		// A redundant directive on a declaration used elsewhere keeps it: the
 		// boundary report names the level that decided.
 		name:   "a redundant directive on a crossing declaration, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go":  "package x\n\n//declscope:private\nfunc userShared() int { return 1 }\n\n//declscope:private\ntype userBox struct {\n\tn int\n}\n",
 			"order.go": "package x\n\nfunc OrderRun() int { return userShared() + userBox{}.n }\n",
@@ -302,7 +302,7 @@ var fixCases = []fixCase{
 		// userA's directive restates the block and is deleted. The block then
 		// binds userA, but is still redundant and still answered.
 		name:   "a block every spec overrides, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go": "package x\n\n//declscope:private\n//declscope:ignore directive\nvar (\n\t//declscope:private\n\tuserA = 1\n\t//declscope:shared\n\tUserB = 2\n)\n\nvar _ = userA\n",
 		},
@@ -312,7 +312,7 @@ var fixCases = []fixCase{
 		// answers its loose report. Deleting UserA's directive would make the
 		// block bind, and leave the ignore answering nothing.
 		name:   "a spec restating a block a bare ignore answers, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go": "package x\n\n//declscope:private\n//declscope:ignore\nvar (\n\t//declscope:private\n\tUserA = 1\n)\n",
 		},
@@ -343,7 +343,7 @@ var fixCases = []fixCase{
 		// not offer the deletion the test variant withholds, since the driver
 		// applies the fixes of both.
 		name:   "a redundant directive on a declaration only a test uses from elsewhere, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go":       "package x\n\n//declscope:private\nfunc userShared() int { return 1 }\n",
 			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userShared() }\n",
@@ -354,7 +354,7 @@ var fixCases = []fixCase{
 		// Deleting userB's directive would hand userB to the block, and the
 		// block's report would name it too.
 		name:   "a spec restating a block that keeps its report, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go":  "package x\n\n//declscope:private\nvar (\n\tuserA = 1\n\t//declscope:private\n\tuserB = 2\n)\n\nvar _ = userB\n",
 			"order.go": "package x\n\nvar _ = userA\n",
@@ -389,7 +389,7 @@ var fixCases = []fixCase{
 		// and the report would then name userShared alone: a diagnostic the run
 		// did not start with. The narrowing is withheld.
 		name:   "a spec under a block that decides nothing, under surplus strict",
-		config: strictConfig,
+		config: convergenceStrictConfig,
 		files: map[string]string{
 			"user.go": "//declscope:shared\n\npackage x\n\n//declscope:shared\nvar (\n\tuserShared = 1\n\tuserLocal  = 2\n)\n\n" +
 				"func userF() int { return userLocal }\n\nvar _ = userF()\n",
@@ -401,7 +401,7 @@ var fixCases = []fixCase{
 		// alone. Strict surplus narrows userSpare, and the report reads the
 		// same after the run.
 		name:   "a field under a type that decides nothing, under surplus strict",
-		config: strictConfig,
+		config: convergenceStrictConfig,
 		files: map[string]string{
 			"user.go": "//declscope:shared\n\npackage x\n\n//declscope:shared\ntype userEntry struct {\n\tuserKey   int\n\tuserSpare int\n}\n\n" +
 				"var _ = userEntry{}.userSpare\n",
@@ -439,7 +439,7 @@ var fixCases = []fixCase{
 		// the deletion of the field that restates it. Both reports read the
 		// same after the run.
 		name:   "an unnamed type whose report is kept beside a field that restates it, under unused strict",
-		config: unusedStrictConfig,
+		config: convergenceUnusedStrictConfig,
 		files: map[string]string{
 			"user.go": "//declscope:shared\n\npackage x\n\nfunc userF() int { return 1 }\n\n//declscope:shared\ntype _ struct {\n" +
 				"\tuserTaken int\n\t//declscope:shared\n\tuserSame int\n\t//declscope:private\n\tuserNarrow int\n}\n\nvar _ = userF()\n",
@@ -525,27 +525,27 @@ var fixCases = []fixCase{
 }
 
 func TestSuggestedFixesConverge(t *testing.T) {
-	bin := buildBinary(t)
-	for _, tc := range fixCases {
+	bin := buildConvergenceBinary(t)
+	for _, tc := range convergenceCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			write(t, dir, "go.mod", "module x\n\ngo 1.25\n")
+			writeConvergenceFile(t, dir, "go.mod", "module x\n\ngo 1.25\n")
 			if tc.config != "" {
-				write(t, dir, ".declscope.yaml", tc.config)
+				writeConvergenceFile(t, dir, ".declscope.yaml", tc.config)
 			}
 			for name, body := range tc.files {
-				write(t, dir, name, body)
+				writeConvergenceFile(t, dir, name, body)
 			}
-			mustCompile(t, dir, "the case's own input")
+			mustCompileForConvergence(t, dir, "the case's own input")
 
-			before := diagnose(t, bin, dir)
+			before := diagnoseForConvergence(t, bin, dir)
 
 			// Exactly one pass. Running -fix repeatedly would hide a fix that
 			// only works the second time around, and nobody runs it twice.
-			run(t, bin, dir, "-fix", "./...")
+			runForConvergence(t, bin, dir, "-fix", "./...")
 
-			mustCompile(t, dir, "the result of -fix")
-			after := diagnose(t, bin, dir)
+			mustCompileForConvergence(t, dir, "the result of -fix")
+			after := diagnoseForConvergence(t, bin, dir)
 
 			for _, d := range before {
 				if d.fixed && after.has(d) {
@@ -567,15 +567,15 @@ func TestSuggestedFixesConverge(t *testing.T) {
 	}
 }
 
-type diagnostic struct {
+type convergenceDiagnostic struct {
 	category string
 	message  string
 	fixed    bool
 }
 
-type diagnostics []diagnostic
+type convergenceDiagnostics []convergenceDiagnostic
 
-func (ds diagnostics) has(want diagnostic) bool {
+func (ds convergenceDiagnostics) has(want convergenceDiagnostic) bool {
 	for _, d := range ds {
 		if d.category == want.category && d.message == want.message {
 			return true
@@ -584,9 +584,9 @@ func (ds diagnostics) has(want diagnostic) bool {
 	return false
 }
 
-func diagnose(t *testing.T, bin, dir string) diagnostics {
+func diagnoseForConvergence(t *testing.T, bin, dir string) convergenceDiagnostics {
 	t.Helper()
-	out := run(t, bin, dir, "-json", "./...")
+	out := runForConvergence(t, bin, dir, "-json", "./...")
 
 	// map[package]map[analyzer][]diagnostic
 	var raw map[string]map[string][]struct {
@@ -599,11 +599,11 @@ func diagnose(t *testing.T, bin, dir string) diagnostics {
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("parsing -json output: %v\n%s", err, out)
 	}
-	var ds diagnostics
+	var ds convergenceDiagnostics
 	for _, byAnalyzer := range raw {
 		for _, list := range byAnalyzer {
 			for _, d := range list {
-				ds = append(ds, diagnostic{category: d.Category, message: d.Message, fixed: len(d.Fixes) > 0})
+				ds = append(ds, convergenceDiagnostic{category: d.Category, message: d.Message, fixed: len(d.Fixes) > 0})
 			}
 		}
 	}
@@ -612,7 +612,7 @@ func diagnose(t *testing.T, bin, dir string) diagnostics {
 
 // run executes the linter and returns its stdout. A non-zero exit is expected
 // whenever there are diagnostics, so only a failure to start is fatal.
-func run(t *testing.T, bin, dir string, args ...string) string {
+func runForConvergence(t *testing.T, bin, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
@@ -620,26 +620,17 @@ func run(t *testing.T, bin, dir string, args ...string) string {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if !asExitError(err, &exit) {
+		if _, ok := err.(*exec.ExitError); !ok {
 			t.Fatalf("running declscope %v: %v\n%s", args, err, stderr.String())
 		}
 	}
 	return stdout.String()
 }
 
-func asExitError(err error, target **exec.ExitError) bool {
-	e, ok := err.(*exec.ExitError)
-	if ok {
-		*target = e
-	}
-	return ok
-}
-
-// mustCompile type-checks the package through go vet rather than go build,
-// because vet also type-checks the test variant: a rename applied to the
-// non-test files alone builds and then fails the first go test.
-func mustCompile(t *testing.T, dir, what string) {
+// mustCompileForConvergence type-checks the package through go vet rather than
+// go build, because vet also type-checks the test variant: a rename applied to
+// the non-test files alone builds and then fails the first go test.
+func mustCompileForConvergence(t *testing.T, dir, what string) {
 	t.Helper()
 	cmd := exec.Command("go", "vet", "./...")
 	cmd.Dir = dir
@@ -648,7 +639,7 @@ func mustCompile(t *testing.T, dir, what string) {
 	}
 }
 
-func buildBinary(t *testing.T) string {
+func buildConvergenceBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "declscope")
 	cmd := exec.Command("go", "build", "-o", bin, "./cmd/declscope")
@@ -658,7 +649,7 @@ func buildBinary(t *testing.T) string {
 	return bin
 }
 
-func write(t *testing.T, dir, name, body string) {
+func writeConvergenceFile(t *testing.T, dir, name, body string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 		t.Fatal(err)

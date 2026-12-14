@@ -35,7 +35,7 @@ func TestVersionFlagReportsTheStampedRelease(t *testing.T) {
 // to parse: the go command rejects a -V=full whose version is "devel" without
 // a buildID, and refuses to run the vettool at all.
 func TestVersionFlagKeepsTheToolIDProtocol(t *testing.T) {
-	fields := versionFields(t, bin)
+	fields := versionFields(t, binary)
 	if fields[2] == "" {
 		t.Error("version field is empty")
 	}
@@ -68,7 +68,7 @@ func versionFields(t *testing.T, path string) []string {
 // nothing else; a binary that accepted -V=short and printed something would
 // be answering a question nobody asked.
 func TestVersionFlagRefusesAnotherValue(t *testing.T) {
-	out, err := coverEnv(exec.Command(bin, "-V=short")).CombinedOutput()
+	out, err := coverEnv(exec.Command(binary, "-V=short")).CombinedOutput()
 	if err == nil {
 		t.Fatalf("-V=short was accepted:\n%s", out)
 	}
