@@ -398,6 +398,8 @@ is a semantics that contradicts the documented one; each was run:
 | `never` still names a method filed away from its type | `violated` (`NeverFiringImpliesOnDemandFiring`) |
 | `ondemand` names the core once a second namespace exists | `violated` (`OnDemandFiringImpliesAlwaysFiring`) |
 | `rules.naming.exported` switches the rule to exported names only | `violated` (`ExportedNamesOnlyWiden`) |
+| `ondemand` counts only the non-test files for a test declaration too, as before [#443](https://github.com/mpyw/declscope/issues/443) | `violated` (`TestDeclarationIgnoresNonTestCount`) |
+| `ondemand` counts the test files for a non-test declaration too | `violated` (`NonTestDeclarationIgnoresTestFiles`) |
 | `filter.only` or `filter.omit` skips one of its three patterns (six controls, one per list and pattern) | `reachable_failed` |
 | One `vocabulary` namespace ignores the value from above | `violated` (`SilentVocabularyLevelIsTransparent`) |
 | The rename guard withholds on any import, or on any other declaration, not only one that binds the new name | `reachable_failed` (`RenameUnderImportOther`, `RenameUnderOtherDeclarationOther`) |
