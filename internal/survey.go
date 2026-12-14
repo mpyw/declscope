@@ -205,8 +205,10 @@ func namespacesForSurvey(pass *analysis.Pass, c *collection, opts Options) ([]me
 func countsForSurvey(pass *analysis.Pass, c *collection, opts Options) map[rule.Rule]measure.Count {
 	return map[rule.Rule]measure.Count{
 		rule.Boundary: {Asked: opts.Boundary.Reports(), Keyable: true},
-		// The count with the test files is never the smaller, so the rule is
-		// in force for some declaration exactly when it applies to that one.
+		// The count with the test files is never the smaller, so it is the one
+		// that says whether the mode is in force for any declaration here. As
+		// before, a declaration the rule never reaches, such as TestXxx, does
+		// not take that back.
 		rule.Qualify: {Asked: opts.Qualify.Applies(c.namespacesWithTests), Keyable: true},
 		// Not the mode alone: the rule also stands itself down for a package
 		// this pass cannot see every file of, and a count of zero there is the
