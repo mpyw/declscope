@@ -110,6 +110,9 @@ t_scope=(go test -tags leanmodel -count=1 -run TestScopeAgreesWithLean ./interna
 t_typefix=(go test -tags leanmodel -count=1 -run TestTypeFixAgreesWithLean ./internal)
 t_narrow=(go test -tags leanmodel -count=1 -run TestNarrowAgreesWithLean ./internal)
 t_member=(go test -tags leanmodel -count=1 -run TestMemberFixAgreesWithLean ./internal)
+t_values=(go test -tags leanmodel -count=1 -run TestValuesAgreeWithLean ./internal/config)
+t_vocabulary=(go test -tags leanmodel -count=1 -run TestVocabularyAgreesWithLean ./internal/config)
+t_filter=(go test -tags leanmodel -count=1 -run TestFilterAgreesWithLean ./internal/config)
 
 # The namespace count (namespacesForFinding). A test declaration counts every
 # file, and a non-test one the non-test files alone: Naming.test_ignores_nonTestCount
@@ -265,6 +268,63 @@ control "the Lean port's partial pass fixes a member of a type it cannot see wid
     bash -c 'cd proof && lake build Declscope'
 control "the Lean port widens a type over a member's own shared" proof/Declscope/Scope.lean \
     's/def Run\.typeFixOffered \(r : Run\) : Bool := \(r\.typeInput\)\.boundAt\.isNone && !r\.unbinds/def Run.typeFixOffered (r : Run) : Bool := (r.typeInput).boundAt.isNone/' \
+    bash -c 'cd proof && lake build Declscope'
+
+# The chain of config files (resolve, File.Apply, FindChain): Config.pick and
+# Config.vocabulary, and the rejected rules beside them.
+control "a file that leaves qualify unset resets it" internal/config/config.go \
+    's/\t\topts\.Qualify = m\n\t\}\n/\t\topts.Qualify = m\n\t} else {\n\t\topts.Qualify = rule.QualifyModeNever\n\t}\n/' \
+    "${t_values[@]}"
+control "the nearest config file is applied first" internal/config/config.go \
+    's/\tslices\.Reverse\(found\)\n//' \
+    "${t_values[@]}"
+control "an empty vocabulary list clears the words (#435)" internal/config/config.go \
+    's/\t\t\tif len\(words\) > 0 \{\n\t\t\t\tmerged\[key\] = words/\t\t\tif true {\n\t\t\t\tmerged[key] = words/' \
+    "${t_vocabulary[@]}"
+control "a nearer vocabulary replaces the whole map" internal/config/config.go \
+    's/\t\tmaps\.Copy\(merged, opts\.Vocabulary\)\n//' \
+    "${t_vocabulary[@]}"
+control "a vocabulary key is not read as its namespace (#437)" internal/config/config.go \
+    's/key := namespace\.Key\(written\)/key, _ := written, namespace.Key(written)/' \
+    "${t_vocabulary[@]}"
+# The filter down the chain (File.Apply, Options.Skips, filterMatches):
+# Filter.chain_is_each_level and the rejected rules beside it.
+control "a nearer only replaces the one above" internal/config/config.go \
+    's/opts\.Only = append\(opts\.Only, patternsIn\(f\.Filter\.Only, base\)\)/opts.Only = [][]internal.FilterPattern{patternsIn(f.Filter.Only, base)}/' \
+    "${t_filter[@]}"
+control "a nearer omit replaces the ones above" internal/config/config.go \
+    's/opts\.Omit = append\(opts\.Omit, patternsIn\(f\.Filter\.Omit, base\)\.\.\.\)/opts.Omit = patternsIn(f.Filter.Omit, base)/' \
+    "${t_filter[@]}"
+control "an empty only matches nothing" internal/config/config.go \
+    's/\tif len\(f\.Filter\.Only\) > 0 \{/\tif true {/' \
+    "${t_filter[@]}"
+control "a list matches through its first pattern alone" internal/filter.go \
+    's/\tfor _, m := range ms \{\n\t\tif m\.match\(path\) \{/\tfor _, m := range ms[:min(1, len(ms))] {\n\t\tif m.match(path) {/' \
+    "${t_filter[@]}"
+# The filter report's blame (CancelledAbove, NearestOnly):
+# Filter.cancelled_blames_an_only_above.
+control "the filter report counts a path an omit removes" internal/options.go \
+    's/\t\t!filterMatches\(o\.omitRE, path\) && o\.Skips\(path\)/\t\to.Skips(path)/' \
+    "${t_filter[@]}"
+control "the filter report reads the outermost only" internal/options.go \
+    's/filterMatches\(o\.onlyRE\[len\(o\.onlyRE\)-1\], path\)/filterMatches(o.onlyRE[0], path)/' \
+    "${t_filter[@]}"
+control "the filter report names the outermost only" internal/options.go \
+    's/group := o\.Only\[len\(o\.Only\)-1\]/group := o.Only[0]/' \
+    "${t_filter[@]}"
+# What Main.lean prints of the config tables.
+control --lean "the Lean table prints the outermost stating file's value" proof/Main.lean \
+    's/\("value", toJson \(Config\.pick c \.builtin\)\.name\)/("value", toJson (Config.pick c.reverse .builtin).name)/' \
+    "${t_values[@]}"
+control --lean "the Lean table prints the report for every skipped path" proof/Main.lean \
+    's/\("cancelled", toJson \(Filter\.resolve c\)\.cancelledAbove\)/("cancelled", toJson (Filter.resolve c).skips)/' \
+    "${t_filter[@]}"
+# The merge rules, in the Lean port.
+control "the Lean port lets an empty vocabulary list clear the words" proof/Declscope/Config.lean \
+    's/\| some \(w :: ws\) => w :: ws\n    \| _ => words n/| some ws => ws\n    | none => words n/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port adds a group for an empty only" proof/Declscope/Filter.lean \
+    's/\{ only := if l\.only\.isEmpty then o\.only else o\.only \+\+ \[l\.only\],/{ only := o.only ++ [l.only],/' \
     bash -c 'cd proof && lake build Declscope'
 
 echo
