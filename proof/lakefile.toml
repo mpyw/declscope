@@ -1,0 +1,10 @@
+name = "Declscope"
+defaultTargets = ["Declscope", "declscopemodel"]
+
+[[lean_lib]]
+name = "Declscope"
+
+# The model as a program, which the Go differential tests run.
+[[lean_exe]]
+name = "declscopemodel"
+root = "Main"

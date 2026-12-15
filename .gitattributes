@@ -3,3 +3,5 @@
 *.go.in linguist-language=Go
 *.json.golden linguist-language=JSON
 *.md.golden linguist-language=Markdown
+# Keep the Lean proofs out of the language stats, so the repository shows as Go.
+proof/** linguist-detectable=false

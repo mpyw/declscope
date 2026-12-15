@@ -39,5 +39,10 @@ __pycache__/
 # (skills.auto_sync, or `mise skills sync`). Each link points into the mise
 # install directory of one machine, so do not commit them. mise makes
 # .claude/skills as a symlink to .agents/skills, so it has no trailing /.
-.agents/skills/
+# lean-proofs is this repository's own skill, so it is committed.
+.agents/skills/*
+!.agents/skills/lean-proofs/
 .claude/skills
+
+# Lake's build output for proof/.
+proof/.lake/
