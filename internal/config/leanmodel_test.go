@@ -1,5 +1,10 @@
 //go:build leanmodel
 
+// The tests read config.go's private resolve and configNames, so they join
+// config.go's namespace by name, as sections_test.go does.
+//
+//declscope:namespace config
+
 package config
 
 import (
@@ -24,7 +29,7 @@ import (
 // Each row of the model's tables is written as real config files in a module
 // with three nested directories, and resolve reads them from disk. They need
 // DECLSCOPE_LEAN_MODEL set to the built declscopemodel binary, as the tests in
-// internal/leanmodel_test.go do. A missing binary fails the test.
+// internal/lean_test.go do. A missing binary fails the test.
 
 // leanTable runs declscopemodel and decodes one row per line.
 func leanTable[R any](t *testing.T, table string) []R {

@@ -32,7 +32,7 @@ When the spec rejected a rule, define the rule and prove, on one concrete input,
 | Link | Compared with | Test |
 | --- | --- | --- |
 | The proofs | The model, for every input | `proof/verify.sh` |
-| The model | The Go gates, on every input of the model's table that Go structures can hold | `internal/leanmodel_test.go`, `internal/leanmodel_unused_test.go` and `internal/config/leanmodel_test.go`, build tag `leanmodel`, through `declscopemodel` (`proof/Main.lean`). The config tests write each row as config files on disk and call `resolve`. The unused and surplus tests write each row as Go source and run the analyzer over it, one pass per variant of the package |
+| The model | The Go gates, on every input of the model's table that Go structures can hold | `internal/lean_*_test.go` (each in the namespace of what it tests, with the shared helpers in `internal/lean_test.go`) and `internal/config/leanmodel_test.go`, build tag `leanmodel`, through `declscopemodel` (`proof/Main.lean`). The config tests write each row as config files on disk and call `resolve`. The unused and surplus tests write each row as Go source and run the analyzer over it, one pass per variant of the package |
 
 `Main.lean` prints the model's table, every input once. The Go test checks that it read the whole product, with no input twice, and writes each input as Go structures every way that can hold it: each kind of declaration, each switch the verdict must not read, each realization of a place of the namespace, the vocabulary included. An input no Go declaration holds, such as an exported `main`, is counted and logged, and a floor fails the test when a kind or a place of the namespace is never written. A missing model binary fails the test.
 
