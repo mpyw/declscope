@@ -3,7 +3,7 @@ import Declscope.ShrinkSettle
 /-!
 # Claiming new names, and the second run
 
-The model of `spec/shrink_claim.fsl`, and of the loop of `run.judge` in
+The model of the retired spec `shrink_claim`, and of the loop of `run.judge` in
 `internal/shrink/shrink.go` that it sits in (`renameClaims` in `internal/shrink/rename.go`).
 
 Two fixes clash when their declarations lower to one name: `Foo` and `FOO` both become `foo`.

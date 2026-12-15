@@ -3,7 +3,7 @@
 
 A port of the two gates that `rules.boundary: off` and `rules.surplus: off` act on:
 `boundaryFindingFires` in `internal/finding.go`, and `checkSurplus` in `internal/surplus.go`
-with the judgment of `computeSurplus`. It replaces `spec/boundary_off.fsl`, whose prose
+with the judgment of `computeSurplus`. It replaces the retired spec `boundary_off`, whose prose
 explains why the keys exist.
 
 Each switch silences its own rule and no other. The naming rule reads neither: its
@@ -19,7 +19,7 @@ What the model leaves out:
 - Which uses `computeSurplus` counts beyond a spelled name (`surplusReached`, linknames),
   and what it cannot see. `seesEveryFile` is `surplusSeesEveryFile`.
 - The strict half of surplus (`checkSurplusDeclaration`). Its subject is
-  `surplus_strict.fsl`.
+  the retired spec `surplus_strict`.
 
 `TestBoundaryOffAgreesWithLean` holds `boundaryFindingFires` and `checkSurplus` to the
 model on every input the Go structures can hold.

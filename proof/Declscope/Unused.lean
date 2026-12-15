@@ -3,7 +3,7 @@ import Declscope.Scope
 /-!
 # The unused rule on a scope directive, and the fix that deletes it
 
-The model of `spec/unused_modes.fsl`. The Go code is `bindAtScopeSite`, `judgeAtScopeSite`,
+The model of the retired spec `unused_modes`. The Go code is `bindAtScopeSite`, `judgeAtScopeSite`,
 `reportUnusedScopeSites` and `scopesiteRemovals.decide` in `internal/scopesite.go`.
 
 A **site** is one directive comment and everything it reaches. Each declaration it reaches

@@ -1,7 +1,7 @@
 /-!
 # `shrink` never unexports what another package uses
 
-The model of `spec/shrink.fsl`. The Go code is `run.skip`, `run.usedOutside`, `run.withheld`
+The model of the retired spec `shrink`. The Go code is `run.skip`, `run.usedOutside`, `run.withheld`
 and `run.judge` in `internal/shrink/shrink.go`.
 
 `shrink` reports an exported declaration of an internal package that nothing outside its

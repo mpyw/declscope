@@ -150,7 +150,7 @@ func (c *collection) ignored(ignores []directive.Ignore, r rule.Rule) bool {
 // when it names the rule, or one at the file level. No ignore answers its own,
 // or it could never be called unused. The answers are taken over the ignores
 // that silenced nothing before any answer counts, so the result does not
-// depend on which is judged first. spec/unused_ignore.fsl is the model.
+// depend on which is judged first. proof/Declscope/UnusedIgnore.lean is the model.
 //
 //declscope:shared // report.go drains it after every finding has been seen
 func (c *collection) reportUnusedIgnores(pass *analysis.Pass, opts Options) {

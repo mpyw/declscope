@@ -1,7 +1,7 @@
 /-!
 # The rename reaches every file that writes the name
 
-The model of `spec/rename_reach.fsl`. The Go code is the file checks of `safeToRename` in
+The model of the retired spec `rename_reach`. The Go code is the file checks of `safeToRename` in
 `internal/rename.go` and `unseen` in `internal/subject.go`.
 
 `RenameGuarded` asks where each site resolves. That presumes the fix edits every site. The fix
@@ -19,7 +19,7 @@ A file is left right by the rename when it writes the old name only where the fi
 declares no new name, and holds no `//go:linkname` or `//export` directive naming the old
 name, which the fix never edits since it is a comment.
 
-The FSL spec had one other file. Here a package has any number of files of any kinds.
+The retired spec had one other file. Here a package has any number of files of any kinds.
 `guard_sound` proves the rename leaves every file right. `rows_exact` proves the check of each
 file the pass reads, type-checked or excluded, withholds exactly when the rename would break
 that file, so the build-excluded check is no broader than needed. A test file and a non-Go

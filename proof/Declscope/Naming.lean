@@ -3,7 +3,7 @@
 
 A port of the naming rule's verdict: `qualifyFindingFires` and `qualifyFindingApplies`
 in `internal/finding.go`, with `QualifyMode.Applies` in `internal/rule/mode.go`. It replaces
-`spec/naming_rules.fsl`, whose prose explains the rule.
+the retired spec `naming_rules`, whose prose explains the rule.
 
 A declaration must carry its namespace somewhere in its name. The rule asks it to only
 where the mode requires it, and only of what the rule reaches.

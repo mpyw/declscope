@@ -1,7 +1,7 @@
 /-!
 # An ignore beside a file the pass cannot read
 
-The model of `spec/unused_ignore_unseen.fsl`. The Go code is `reportUnusedIgnores` and
+The model of the retired spec `unused_ignore_unseen`. The Go code is `reportUnusedIgnores` and
 `ignoreMayCrossUnseen` in `internal/ignore.go`, `mayCrossUnseen` and `literalNames` in
 `internal/subject.go`, and `surplusBlindOnlyToExcluded` in `internal/surplus.go`.
 
@@ -18,7 +18,7 @@ package: its package clause. The ignore is on one declaration, and covers one ru
 
 A run reports the ignore unused where it has nothing for it to silence and does not keep it.
 
-The FSL spec had one constrained file, read by one configuration and left out by the other.
+The retired spec had one constrained file, read by one configuration and left out by the other.
 Here a declaration has any number of them, and a configuration is any choice of the ones it
 reads. `one_passes_every` holds for every pair of configurations. A file-level ignore, which
 reaches every declaration of its file, and a bare ignore, which covers every rule, are left

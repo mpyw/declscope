@@ -1,8 +1,8 @@
 /-!
 # Scope resolution, and the boundary fix on a type and its members
 
-One model for what `spec/knobs.fsl`, `spec/boundary_fix.fsl`, `spec/fix_members.fsl` and
-`spec/type_fix_members.fsl` each copied by hand.
+One model for what the retired specs `knobs`, `boundary_fix`, `fix_members` and
+`type_fix_members` each copied by hand.
 
 **Resolution** is `bindAtScopeSite` in `internal/scopesite.go`. A declaration reads a chain
 of levels, nearest first. The nearest level that states a scope decides it. With none,

@@ -3,7 +3,7 @@ import Declscope.Unused
 /-!
 # surplus: a //declscope:shared that nothing outside its namespace uses
 
-The model of `spec/surplus_strict.fsl`. The Go code is `computeSurplus`,
+The model of the retired spec `surplus_strict`. The Go code is `computeSurplus`,
 `computeSurplusDeclarations` and `surplusEnclosed` in `internal/surplus.go`.
 
 A //declscope:shared directive **groups** the declarations that take their scope from it.
