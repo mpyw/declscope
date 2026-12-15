@@ -117,6 +117,10 @@ t_unused=(go test -tags leanmodel -count=1 -run TestUnusedAgreesWithLean ./inter
 t_removal=(go test -tags leanmodel -count=1 -run TestRemovalAgreesWithLean ./internal)
 t_ignore=(go test -tags leanmodel -count=1 -run TestUnusedIgnoreAgreesWithLean ./internal)
 t_surplus=(go test -tags leanmodel -count=1 -run TestSurplusAgreesWithLean ./internal)
+t_rename_guarded=(go test -tags leanmodel -count=1 -run TestRenameGuardedAgreesWithLean ./internal)
+t_rename_reach=(go test -tags leanmodel -count=1 -run TestRenameReachAgreesWithLean ./internal)
+t_rename_selections=(go test -tags leanmodel -count=1 -run TestRenameSelectionsAgreesWithLean ./internal)
+t_rename_reserved=(go test -tags leanmodel -count=1 -run TestRenameReservedAgreesWithLean ./internal)
 
 # The namespace count (namespacesForFinding). A test declaration counts every
 # file, and a non-test one the non-test files alone: Naming.test_ignores_nonTestCount
@@ -418,6 +422,71 @@ control --lean "the Lean table prints no file-level ignore reported" proof/Main.
 control --lean "the Lean table prints the fix as the strict finding" proof/Main.lean \
     's/\("strict", toJson \(L\.strict x\)\)/("strict", toJson (L.fix x))/' \
     "${t_surplus[@]}"
+# The rename guards (safeToRename, selectionsFree, renameFix). Pkg.Scope().Lookup
+# and types.Universe.Lookup have no control: the lookup at the declaration's own
+# ident finds the same names (RenameGuarded.declaration_site_covers), so
+# dropping either changes no verdict.
+control "the lookup at each ident of the declaration is dropped" internal/rename.go \
+    's/if _, obj := inner\.LookupParent\(newName, id\.Pos\(\)\); obj != nil \{/if _, obj := inner.LookupParent(newName, id.Pos()); false \&\& obj != nil {/' \
+    "${t_rename_guarded[@]}"
+control "an import in a file without a reference is not checked" internal/rename.go \
+    's/if renameBoundByImport\(pass\.Pkg\.Scope\(\), newName\) \{/if false \&\& renameBoundByImport(pass.Pkg.Scope(), newName) {/' \
+    "${t_rename_guarded[@]}"
+control "a reference in a generated file is not checked" internal/rename.go \
+    's/if rs\.usedOutside\(pass, c\)\[t\.obj\] \{/if false \&\& rs.usedOutside(pass, c)[t.obj] {/' \
+    "${t_rename_reach[@]}"
+control "a directive in a file of the pass is not checked" internal/rename.go \
+    's/if c\.linknamed\(pass\)\[t\.obj\.Name\(\)\] \{/if false \&\& c.linknamed(pass)[t.obj.Name()] {/' \
+    "${t_rename_reach[@]}"
+control "a non-Go file is not checked" internal/rename.go \
+    's/if c\.unseen\(pass\)\.nonGo \{/if false \&\& c.unseen(pass).nonGo {/' \
+    "${t_rename_reach[@]}"
+control "an unseen test file is not checked" internal/rename.go \
+    's/\tif u\.all \{\n\t\treturn false/\tif false \&\& u.all {\n\t\treturn false/' \
+    "${t_rename_reach[@]}"
+control "an excluded file that spells the old name is not checked" internal/rename.go \
+    's/return !u\.names\[t\.obj\.Name\(\)\] \&\& !u\.names\[newName\]/return !u.names[newName]/' \
+    "${t_rename_reach[@]}"
+control "an excluded file that spells the new name is not checked" internal/rename.go \
+    's/return !u\.names\[t\.obj\.Name\(\)\] \&\& !u\.names\[newName\] \&\&/return !u.names[t.obj.Name()] \&\&/' \
+    "${t_rename_reach[@]}"
+control "a directive in an excluded file is not checked" internal/rename.go \
+    's/ \&\& !u\.linknamed\[t\.obj\.Name\(\)\]\n/\n/' \
+    "${t_rename_reach[@]}"
+control "a method's rename ignores an interface asking for the old name" internal/rename.go \
+    's/if rs\.asked\[obj\.Name\(\)\] \|\| rs\.asked\[newName\] \|\| owner == nil/if rs.asked[newName] || owner == nil/' \
+    "${t_rename_selections[@]}"
+control "a method's rename ignores an interface asking for the new name" internal/rename.go \
+    's/if rs\.asked\[obj\.Name\(\)\] \|\| rs\.asked\[newName\] \|\| owner == nil/if rs.asked[obj.Name()] || owner == nil/' \
+    "${t_rename_selections[@]}"
+control "a method's receiver is not asked for the new name" internal/rename.go \
+    's/ \|\| owner == nil \|\| rs\.selects\(owner, pass\.Pkg, newName\) \{/ || owner == nil {/' \
+    "${t_rename_selections[@]}"
+control "the types that hold the member are not asked for the new name" internal/rename.go \
+    's/\t\tif rs\.selects\(typ, pass\.Pkg, newName\) \{/\t\tif false \&\& rs.selects(typ, pass.Pkg, newName) {/' \
+    "${t_rename_selections[@]}"
+control "an embedded type's rename ignores an interface asking for the old name" internal/rename.go \
+    's/if len\(holders\) > 0 \&\& rs\.asked\[obj\.Name\(\)\] \{/if false \&\& len(holders) > 0 \&\& rs.asked[obj.Name()] {/' \
+    "${t_rename_selections[@]}"
+control "a name another fix claimed is not checked" internal/rename.go \
+    's/if rs\.reserved\[newName\] \{/if false \&\& rs.reserved[newName] {/' \
+    "${t_rename_reserved[@]}"
+control "a fix does not claim its name" internal/rename.go \
+    's/\tc\.reserveForRename\(newName\)\n//' \
+    "${t_rename_reserved[@]}"
+# What Main.lean prints of the rename tables.
+control --lean "the Lean table prints the scope guard without the locals" proof/Main.lean \
+    's/\("offered", toJson r\.verdict\)\]\n\ndef Declscope\.RenameReach/("offered", toJson (RenameGuarded.guardBy ⟨false, true, true, true⟩ r.pkg .old .new r.sites))]\n\ndef Declscope.RenameReach/' \
+    "${t_rename_guarded[@]}"
+control --lean "the Lean table withholds every rename beside an excluded file" proof/Main.lean \
+    's/\("offered", toJson \(RenameReach\.guard fs\)\)/("offered", toJson (RenameReach.guardWith .buildExcluded (fun _ => false) fs))/' \
+    "${t_rename_reach[@]}"
+control --lean "the Lean table prints the method guard without the new name's interface" proof/Main.lean \
+    's/\("asksNew", toJson r\.asksNew\),\n    \("offered", toJson r\.verdict\)/("asksNew", toJson r.asksNew),\n    ("offered", toJson (RenameSelections.guardWithout .askedNew r.kind r.asked .old .new r.holders))/' \
+    "${t_rename_selections[@]}"
+control --lean "the Lean table prints each first name as taken" proof/Main.lean \
+    's/\("names", Json\.arr \(r\.names\.map fun w/("names", Json.arr ([r.first.1, r.first.2, .c].map fun w/' \
+    "${t_rename_reserved[@]}"
 # The guards, in the Lean port.
 control "the Lean port's partial pass offers the deletion" proof/Declscope/Unused.lean \
     's/r\.redundant && p == \.full && /r.redundant \&\& /' \
@@ -427,6 +496,18 @@ control "the Lean port reports strict under a directive loose reports" proof/Dec
     bash -c 'cd proof && lake build Declscope'
 control "the Lean port lets a bare ignore answer its sibling" proof/Declscope/UnusedIgnore.lean \
     's/\| \.decl => i\.names == \.unused && a\.siblings\.any/| .decl => i.names.covers \&\& a.siblings.any/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port checks no import of another file" proof/Declscope/RenameGuarded.lean \
+    's/    !\(r\.imports \&\& P\.imports\.any \(·\.contains new\)\) \&\&\n//' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port does not check an excluded file's directives" proof/Declscope/RenameReach.lean \
+    's/\| \.buildExcluded => !f\.writesOld \&\& !f\.declaresNew \&\& !f\.linksOld/| .buildExcluded => !f.writesOld \&\& !f.declaresNew/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port lets a method take a name an interface asks for" proof/Declscope/RenameSelections.lean \
+    's/    \| \.method => !asked\.contains old \&\& !asked\.contains new\n/    | .method => !asked.contains old\n/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port checks no claimed name" proof/Declscope/RenameReserved.lean \
+    's/  !orig\.contains n \&\& !\(reserved r\)\.contains n/  !orig.contains n/' \
     bash -c 'cd proof && lake build Declscope'
 
 echo

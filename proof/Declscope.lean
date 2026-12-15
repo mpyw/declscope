@@ -6,3 +6,7 @@ import Declscope.Filter
 import Declscope.Unused
 import Declscope.Surplus
 import Declscope.UnusedIgnore
+import Declscope.RenameGuarded
+import Declscope.RenameReach
+import Declscope.RenameSelections
+import Declscope.RenameReserved
