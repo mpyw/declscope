@@ -12,6 +12,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 
 	"github.com/mpyw/declscope/internal/rule"
+	"github.com/mpyw/declscope/internal/scope"
 )
 
 // scopesiteRemovalPass is a pass over one file holding content, and the
@@ -244,6 +245,251 @@ func TestScopesiteFileVsContainerPrecedence(t *testing.T) {
 		diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, DefaultOptions())
 		if got, _ := diags.at(string(rule.Boundary), user.marks["field"]); got {
 			t.Errorf("unexpected boundary report on Box.val under type //declscope:shared")
+		}
+	})
+}
+
+// TestScopesiteNestedRedundantRemoval pins that scopesiteRemovals walks past
+// outer directives deleted in the same run and stops at the first surviving
+// outer directive.
+func TestScopesiteNestedRedundantRemoval(t *testing.T) {
+	t.Run("nested redundant shared deleted together in one pass", func(t *testing.T) {
+		var user fixtureSource
+		user.mark("file", "//declscope:shared")
+		user.add("")
+		user.add("package p")
+		user.add("")
+		user.mark("decl", "//declscope:shared")
+		user.add("func helper() {}")
+		files := map[string]string{
+			"user.go":  user.text(),
+			"order.go": "package p\n\nvar _ = helper\n",
+		}
+		opts := DefaultOptions()
+		opts.Unexported = scope.Shared
+		opts.Surplus = rule.SurplusModeStrict
+		opts.Unused = rule.UnusedModeStrict
+		diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, opts)
+		for _, mark := range []string{"file", "decl"} {
+			got, fixed := diags.at(string(rule.Unused), user.marks[mark])
+			if !got || !fixed {
+				t.Errorf("%s: unused=%v fixed=%v, want true/true", mark, got, fixed)
+			}
+		}
+	})
+
+	t.Run("inner shared withheld when outer shared survives", func(t *testing.T) {
+		var user fixtureSource
+		user.add("//declscope:shared")
+		user.add("")
+		user.add("package p")
+		user.add("")
+		user.add("func kept() {}")
+		user.add("")
+		user.mark("decl", "//declscope:shared")
+		user.add("func helper() {}")
+		files := map[string]string{
+			"user.go":  user.text(),
+			"order.go": "package p\n\nvar _ = kept\nvar _ = helper\n",
+		}
+		opts := DefaultOptions()
+		opts.Unexported = scope.Private
+		opts.Surplus = rule.SurplusModeStrict
+		opts.Unused = rule.UnusedModeStrict
+		diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, opts)
+		got, fixed := diags.at(string(rule.Unused), user.marks["decl"])
+		if !got || fixed {
+			t.Errorf("decl: unused=%v fixed=%v, want true/false (outer shared survives)", got, fixed)
+		}
+	})
+
+	t.Run("spec withheld across deleted shadowed block over withheld file directive", func(t *testing.T) {
+		var user fixtureSource
+		user.mark("file", "//declscope:private")
+		user.add("")
+		user.add("package p")
+		user.add("")
+		user.add("func crossed() {}")
+		user.add("")
+		user.mark("block", "//declscope:private")
+		user.add("var (")
+		user.mark("spec", "\t//declscope:private")
+		user.add("\tlocal = 1")
+		user.add(")")
+		files := map[string]string{
+			"user.go":  user.text(),
+			"order.go": "package p\n\nvar _ = crossed\n",
+		}
+		opts := DefaultOptions()
+		opts.Unexported = scope.Private
+		opts.Unused = rule.UnusedModeStrict
+		diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, opts)
+		if got, fixed := diags.at(string(rule.Unused), user.marks["file"]); !got || fixed {
+			t.Errorf("file: unused=%v fixed=%v, want true/false", got, fixed)
+		}
+		if got, fixed := diags.at(string(rule.Unused), user.marks["block"]); !got || !fixed {
+			t.Errorf("block: unused=%v fixed=%v, want true/true", got, fixed)
+		}
+		if got, fixed := diags.at(string(rule.Unused), user.marks["spec"]); !got || fixed {
+			t.Errorf("spec: unused=%v fixed=%v, want true/false (surviving file directive is unused)", got, fixed)
+		}
+	})
+
+	t.Run("inner shared withheld when redundant outer shared is kept by ignore unused", func(t *testing.T) {
+		for _, mode := range []rule.SurplusMode{rule.SurplusModeLoose, rule.SurplusModeStrict} {
+			t.Run(mode.String(), func(t *testing.T) {
+				var user fixtureSource
+				user.add("package p")
+				user.add("")
+				user.add("//declscope:shared")
+				user.add("//declscope:ignore unused")
+				user.add("type box struct {")
+				user.mark("field", "\t//declscope:shared")
+				user.add("\tx int")
+				user.add("}")
+				files := map[string]string{
+					"user.go":  user.text(),
+					"order.go": "package p\n",
+				}
+				opts := DefaultOptions()
+				opts.Unexported = scope.Shared
+				opts.Surplus = mode
+				opts.Unused = rule.UnusedModeStrict
+				diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, opts)
+				if got, fixed := diags.at(string(rule.Unused), user.marks["field"]); !got || fixed {
+					t.Errorf("field: unused=%v fixed=%v, want true/false (outer shared survives via ignore unused)", got, fixed)
+				}
+			})
+		}
+	})
+
+	t.Run("conflicting or duplicate scope directives on same binding withhold deletion", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			build func(s *fixtureSource)
+			mark  string
+		}{
+			{
+				name: "file conflicting",
+				build: func(s *fixtureSource) {
+					s.mark("dir", "//declscope:shared")
+					s.add("//declscope:private")
+					s.add("//declscope:ignore directive")
+					s.add("")
+					s.add("package p")
+					s.add("")
+					s.add("func Helper() {}")
+				},
+				mark: "dir",
+			},
+			{
+				name: "file duplicate",
+				build: func(s *fixtureSource) {
+					s.mark("dir", "//declscope:shared")
+					s.add("//declscope:shared")
+					s.add("//declscope:ignore directive")
+					s.add("")
+					s.add("package p")
+					s.add("")
+					s.add("func Helper() {}")
+				},
+				mark: "dir",
+			},
+			{
+				name: "func conflicting under redundant file shared",
+				build: func(s *fixtureSource) {
+					s.add("//declscope:shared")
+					s.add("")
+					s.add("package p")
+					s.add("")
+					s.mark("dir", "//declscope:shared")
+					s.add("//declscope:private")
+					s.add("//declscope:ignore directive")
+					s.add("func Helper() {}")
+				},
+				mark: "dir",
+			},
+			{
+				name: "func duplicate",
+				build: func(s *fixtureSource) {
+					s.add("package p")
+					s.add("")
+					s.mark("dir", "//declscope:shared")
+					s.add("//declscope:shared")
+					s.add("//declscope:ignore directive")
+					s.add("func Helper() {}")
+				},
+				mark: "dir",
+			},
+			{
+				name: "block conflicting",
+				build: func(s *fixtureSource) {
+					s.add("package p")
+					s.add("")
+					s.mark("dir", "//declscope:private")
+					s.add("//declscope:shared")
+					s.add("//declscope:ignore directive")
+					s.add("var (")
+					s.add("\tlocal = 1")
+					s.add(")")
+				},
+				mark: "dir",
+			},
+			{
+				name: "spec duplicate inside block",
+				build: func(s *fixtureSource) {
+					s.add("package p")
+					s.add("")
+					s.add("var (")
+					s.mark("dir", "\t//declscope:private")
+					s.add("\t//declscope:private")
+					s.add("\t//declscope:ignore directive")
+					s.add("\tlocal = 1")
+					s.add(")")
+				},
+				mark: "dir",
+			},
+			{
+				name: "type conflicting",
+				build: func(s *fixtureSource) {
+					s.add("package p")
+					s.add("")
+					s.mark("dir", "//declscope:private")
+					s.add("//declscope:shared")
+					s.add("//declscope:ignore directive")
+					s.add("type box struct{ x int }")
+				},
+				mark: "dir",
+			},
+			{
+				name: "member conflicting",
+				build: func(s *fixtureSource) {
+					s.add("package p")
+					s.add("")
+					s.add("type Box struct {")
+					s.mark("dir", "\t//declscope:shared")
+					s.add("\t//declscope:private")
+					s.add("\t//declscope:ignore directive")
+					s.add("\tField int")
+					s.add("}")
+				},
+				mark: "dir",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var user fixtureSource
+				tc.build(&user)
+				files := map[string]string{
+					"user.go":  user.text(),
+					"order.go": "package p\n",
+				}
+				opts := DefaultOptions()
+				opts.Unused = rule.UnusedModeStrict
+				diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, opts)
+				if got, fixed := diags.at(string(rule.Unused), user.marks[tc.mark]); !got || fixed {
+					t.Errorf("%s: unused=%v fixed=%v, want true/false (extra scope directive on same binding)", tc.name, got, fixed)
+				}
+			})
 		}
 	})
 }
