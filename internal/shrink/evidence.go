@@ -23,7 +23,7 @@ import (
 // evidence is everything the module says about who uses what. Every map is
 // keyed by keyOf, so the variants of one package agree on a declaration.
 //
-// Each is one reach path from spec/shrink.fsl: outside and extTest are the
+// Each is one reach path from proof/Declscope/Shrink.lean: outside and extTest are the
 // Outside variable, satisfied is staticSatisfaction, exposed is exposed,
 // escaped is Escapes (read as a use), guessed is the Guessed doubt, and
 // generated is generatedRef.

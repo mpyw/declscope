@@ -1,7 +1,7 @@
 /-!
 # Settling which types keep their names
 
-The model of `spec/shrink_settle.fsl`. The Go code is `run.settle`, `run.carrierRoots`,
+The model of the retired spec `shrink_settle`. The Go code is `run.settle`, `run.carrierRoots`,
 `run.typesCarried` and `run.judgeSets` in `internal/shrink/shrink.go`, and `reach.ByName` in
 `internal/shrink/reach/reach.go`.
 
@@ -20,7 +20,7 @@ set goes with its type when the type is used, and is held while another value of
 keeps its name.
 
 `Fix` sets are `Nat → Bool`. `U` is every declaration that does not keep its name: fixed in
-this run, or unexported by an earlier one. The FSL spec had three declarations. Here the
+this run, or unexported by an earlier one. The retired spec had three declarations. Here the
 theory is for any anti-monotone way of taking fixes out (`Antitone`), over any number of
 declarations, and `takenOut` is one:
 

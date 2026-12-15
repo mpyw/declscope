@@ -1,7 +1,7 @@
 /-!
 # One ignore passes every build configuration of declscope shrink
 
-The model of `spec/shrink_ignore.fsl`. The Go code is `judge`, `usedOutside`,
+The model of the retired spec `shrink_ignore`. The Go code is `judge`, `usedOutside`,
 `neededWithoutConstrained` and `carrierRoots` in `internal/shrink/shrink.go`, with
 `exclusions.qualifies` and `exclusions.writes` in `internal/shrink/exclusion.go`.
 
@@ -22,7 +22,7 @@ a constrained file it builds reaches the package (`neededWithoutConstrained`): a
 leaves that file out may report the member. Every other ignore that silences nothing is
 reported unused.
 
-The FSL spec had one constrained file and two configurations. Here a declaration has any
+The retired spec had one constrained file and two configurations. Here a declaration has any
 number of constrained files, and a configuration is any choice of the files it builds.
 `one_passes_every` holds for every pair of configurations. A type some struct embeds is left
 out, as in the spec: shrink keeps its ignore as for a member, and reads `pkg.T` in a file it

@@ -1,6 +1,6 @@
 # Repository instructions
 
-declscope is a Go linter that enforces a `private` scope within a flat package. A namespace normally comes from a file name. A `shared` declaration can be used from other namespaces in the same package; a `private` declaration cannot. Read [the implementation notes](design/implementation.md) before changing a rule, a fix, configuration, `shrink`, or their tests. They record the evidence and rejected alternatives behind the current behavior. Read [the README](README.md) for the user-facing contract and [the specs](spec/README.md) for formal properties.
+declscope is a Go linter that enforces a `private` scope within a flat package. A namespace normally comes from a file name. A `shared` declaration can be used from other namespaces in the same package; a `private` declaration cannot. Read [the implementation notes](design/implementation.md) before changing a rule, a fix, configuration, `shrink`, or their tests. They record the evidence and rejected alternatives behind the current behavior. Read [the README](README.md) for the user-facing contract and [the Lean proofs](proof/Declscope/) for formal properties.
 
 ## Contracts to preserve
 
@@ -12,9 +12,9 @@ declscope is a Go linter that enforces a `private` scope within a flat package. 
 
 ## Repository workflow
 
-- `go test ./...` runs the Go tests. `mise x -- ./test_all.sh` runs the complete CI checks, including coverage, linting, dogfooding, `shrink`, and formal specs. Use the latter when changing analyzer behavior or fixes.
+- `go test ./...` runs the Go tests. `mise x -- ./test_all.sh` runs the complete CI checks, including coverage, linting, dogfooding, and `shrink`. Use the latter when changing analyzer behavior or fixes.
 - For documentation changes, run `mise run docs-build` or the equivalent site pipeline. The site is generated from `README.md` and `docs/`; generated `.site/` files are not committed.
 - Keep `skills/` as the source of the distributed skills. `skills/skills.go` embeds it and `gh skill install` reads it. `declscope-authoring` is for writing code in a repository that runs declscope. `declscope-adoption` is for introducing declscope to a repository. Material that applies to both goes in authoring, and adoption links to it. Do not add them to this repository's agent skill discovery paths. But this repository runs declscope on itself, so read `skills/declscope-authoring/SKILL.md` before writing code here.
 - Do not add `.declscope.yaml` or `.declscope-baseline.yaml` at the repository root. Config lookup would reach the `testdata` packages and change their expectations. Use `.declscope-strict.yaml` with `-config` for this repository.
-- `proof/` holds Lean proofs of the rules, which replace the FSL specs in `spec/` one by one ([#445](https://github.com/mpyw/declscope/issues/445)). `proof/verify.sh` checks them, and the `leanmodel` tests in `internal/` and `internal/config/` hold the Go gates to the model. Read `.agents/skills/lean-proofs/SKILL.md` before changing `proof/`, `scripts/controls.sh`, or a gate those tests call.
+- `proof/` holds Lean proofs of the rules. They replaced the FSL specs that were in `spec/` ([#445](https://github.com/mpyw/declscope/issues/445)), which stay readable in git history at `0a53b00`. `proof/verify.sh` checks them, and the `leanmodel` tests in `internal/` and `internal/config/` hold the Go gates to the model. Read `.agents/skills/lean-proofs/SKILL.md` before changing `proof/`, `scripts/controls.sh`, or a gate those tests call.
 - Fixture packages in `testdata/src/` pin diagnostics and fixes. `internal/shrink/testdata/` contains whole test modules. Keep each fixture focused on the rule or behavior it proves.

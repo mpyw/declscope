@@ -1,6 +1,6 @@
 # Design
 
-How declscope is built, and why. The user-facing contract is in [the README](../README.md), and the formal properties are in [the specs](../spec/README.md).
+How declscope is built, and why. The user-facing contract is in [the README](../README.md), and the formal properties are in [the Lean proofs](../proof/Declscope/).
 
 | File | What it holds | Read it |
 | --- | --- | --- |

@@ -1,7 +1,7 @@
 /-!
 # Two renames in one run never take the same name
 
-The model of `spec/rename_reserved.fsl`. The Go code is `renameFix`, `reserveForRename` and
+The model of the retired spec `rename_reserved`. The Go code is `renameFix`, `reserveForRename` and
 the last checks of `safeToRename` in `internal/rename.go`, and `qualifyFinding` in
 `internal/finding.go`, which tries a second name when the first is withheld.
 
@@ -13,7 +13,7 @@ fixes take. Two checks keep the names apart:
 | The name is no name of the pre-fix package | `Pkg.Scope().Lookup` | a declaration that keeps its name |
 | No earlier fix of the pass claimed the name | `renameState.reserved`, filled by `reserveForRename` | another renamed declaration |
 
-The FSL spec had two declarations and one fix each. Here a pass has any number of
+The retired spec had two declarations and one fix each. Here a pass has any number of
 declarations and tries any number of fixes, in any order. A declaration that a fix already
 renamed is not tried again: `qualifyFinding` tries its second name only when the first is
 withheld.

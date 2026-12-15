@@ -1,7 +1,7 @@
 /-!
 # The rename keeps every selector and every type assertion
 
-The model of `spec/rename_selections.fsl`. The Go code is `selectionsFree` in
+The model of the retired spec `rename_selections`. The Go code is `selectionsFree` in
 `internal/rename.go`.
 
 A method's name, and the field name an embedded type gives, are selected through types, not
@@ -16,7 +16,7 @@ depth 0 in the struct that embeds the type and deeper beyond. The guard:
 | A method: no interface of the package asks for the old name or the new one | `asked[obj.Name()] \|\| asked[newName]` | type assertions |
 | An embedded type: no interface of the package asks for the old name | `asked[obj.Name()]` | type assertions: the field stops hiding a deeper method of that name |
 
-The FSL spec had one holder, a renamed member, one member of the new name and one more of the
+The retired spec had one holder, a renamed member, one member of the new name and one more of the
 old name, each at depth 0 to 2. Here a package has any number of holders, each with any number
 of members at any depths. `guard_sound` proves that every selector that selected the renamed
 member still selects it once rewritten, that every other selector of either name selects what

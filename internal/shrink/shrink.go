@@ -1,6 +1,6 @@
 // Package shrink finds the exported declarations of internal packages that
 // nothing outside their package uses, and unexports them. It backs declscope
-// shrink, and spec/shrink.fsl is its model.
+// shrink, and proof/Declscope/Shrink.lean is its model.
 //
 // The analyzer cannot answer this question. It sees one package, and an
 // importer might use any exported name. Inside internal/ the import rule
@@ -620,7 +620,7 @@ func verdictsFirst(vs []*verdict, first map[*verdict]bool, in bool) []*verdict {
 // A const set goes with its type: a value of a used type is used too. And it
 // keeps its names or loses them together: one value that keeps its name
 // withholds the fix of every other.
-// spec/shrink_settle.fsl proves that this still ends, and leaves no set split.
+// proof/Declscope/ShrinkSettle.lean proves that this still ends, and leaves no set split.
 func (r *run) settle(within *types.Package, vs []*verdict, roots []carrierRoot) {
 	byKey := map[string]*verdict{}
 	for _, v := range vs {
@@ -712,7 +712,7 @@ func (r *run) carrierRoots(p *packages.Package) []carrierRoot {
 // and one whose own fix is withheld keeps its report.
 //
 // A method or field in fixed is not followed, since the same run unexports
-// it. spec/shrink_settle.fsl proves that settling this way ends, and leaves
+// it. proof/Declscope/ShrinkSettle.lean proves that settling this way ends, and leaves
 // nothing fixed that a declaration keeping its name carries.
 func (r *run) typesCarried(within *types.Package, roots []carrierRoot, fixed map[string]bool) (carried, kept map[string]bool) {
 	fset := r.mod.Fset

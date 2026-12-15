@@ -1,7 +1,7 @@
 /-!
 # The rename keeps every name resolving where it did
 
-The model of `spec/rename_guarded.fsl`. The Go code is the scope checks of `safeToRename` in
+The model of the retired spec `rename_guarded`. The Go code is the scope checks of `safeToRename` in
 `internal/rename.go`.
 
 Go resolves a name from the innermost scope out: the locals around the site, the imports of
@@ -17,7 +17,7 @@ the renamed declaration. The guard checks:
 | No file imports the new name | `renameBoundByImport` | every file's imports |
 | The new name resolves to nothing at each ident of the declaration | `LookupParent` at each of `c.idents` | all four, from that site |
 
-The FSL spec had one reference and one other site. Here a package has any number of files and
+The retired spec had one reference and one other site. Here a package has any number of files and
 sites. `guard_sound` proves the rename keeps every site resolving where it did, and declares
 the new name once. `declaration_site_covers` is what the Go code relies on beside it: the
 declaration's own ident is one of `c.idents`, so the lookup there already covers the package

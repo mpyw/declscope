@@ -3,7 +3,7 @@
 
 A port of `File.Apply` in `internal/config/config.go`, applied in turn to every file of the
 chain that `resolve` builds: each `.declscope.yaml` from the module root down to the
-package, outermost first. It replaces `spec/config_inherit.fsl`, whose prose explains why
+package, outermost first. It replaces the retired spec `config_inherit`, whose prose explains why
 a nearer file overrides only the keys it states.
 
 **Value keys.** Every key except `rules.naming.vocabulary` and `filter` holds one value:
@@ -112,7 +112,7 @@ inductive Value where
   | second
   deriving DecidableEq, Repr
 
-/-- The lookup that `config_inherit.fsl` rejected: it stops at the nearest file, so a
+/-- The lookup that the retired spec `config_inherit` rejected: it stops at the nearest file, so a
 key that file does not state falls back to the default. -/
 def nearestFile {α : Type} (chain : List (Option α)) (d : α) : α :=
   match chain.getLast? with

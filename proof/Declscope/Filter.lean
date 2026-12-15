@@ -3,7 +3,7 @@
 
 A port of how `File.Apply` in `internal/config/config.go` collects the filter of each file
 of the chain, and of `Options.Skips`, `Options.CancelledAbove` and `Options.NearestOnly` in
-`internal/options.go`. It replaces `spec/filter.fsl` and `spec/filter_chain.fsl`.
+`internal/options.go`. It replaces the retired specs `filter` and `filter_chain`.
 
 Each file of the chain that states an `only` adds one group of patterns, and every file's
 `omit` patterns join one list. A path is skipped when some group has no pattern it matches,
@@ -16,7 +16,7 @@ path matches each pattern. Whether a pattern matches a path is `filterMatches` i
 states it. The model takes it as given, and `TestFilterAgreesWithLean` writes the patterns
 as real paths for it to match.
 
-Dropped from `filter.fsl`: "the order of the two lists is not observable". `Skips` asks two
+Dropped from the retired spec `filter`: "the order of the two lists is not observable". `Skips` asks two
 questions of one path and skips the path if either says so, so no list reads what the
 other left, and the order of the two questions cannot change the answer.
 

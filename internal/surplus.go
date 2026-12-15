@@ -1,7 +1,7 @@
 // surplus.go implements the surplus rule: a //declscope:shared directive is
 // reported when declscope can see no use of what it widens from another
-// namespace. spec/surplus_strict.fsl is the model; NeverReportsReachable is
-// the property everything here serves.
+// namespace. proof/Declscope/Surplus.lean is the model; that strict never reports a
+// reached declaration is the property everything here serves.
 //
 // The rule is unlike the others in that it concludes from an absence. boundary
 // needs a use to find and qualify reads a name, but this rule reports because
@@ -12,7 +12,7 @@
 // below therefore silences the rule on a doubt, and there is no fix.
 //
 // Every way a declaration is reached, and what answers for it (the value of
-// Reach in spec/surplus_strict.fsl in parentheses):
+// Reach in proof/Declscope/Surplus.lean in parentheses):
 //
 //   - another namespace spells the name, or an unkeyed literal of an exact
 //     type writes it -> c.refs (Spelled)
@@ -40,7 +40,7 @@
 // break a build: a directive is a comment. What it could do is turn a use
 // nobody saw into a boundary report somewhere else, which is the harm the
 // checks above exist to prevent, so they are the same checks.
-// spec/surplus_strict.fsl is the model for that half.
+// proof/Declscope/Surplus.lean is the model for that half.
 package internal
 
 import (

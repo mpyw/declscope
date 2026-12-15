@@ -1,13 +1,13 @@
 ---
 name: lean-proofs
-description: "Write or change the Lean proofs in declscope's proof/ directory, or port an FSL spec from spec/ to Lean. Read before adding a theorem, changing a definition that Main.lean exposes, changing a Go gate that a leanmodel test holds to the model (qualifyFindingFires, qualifyFindingApplies, boundaryFindingFires, checkSurplus, bindAtScopeSite, boundaryFindingFixOffered, subsumedByReport, surplusNarrowedByTypeFix, the config resolve and File.Apply, Options.Skips, CancelledAbove, NearestOnly, judgeAtScopeSite, reportUnusedScopeSites, scopesiteRemovals.decide, reportUnusedIgnores, silencedByFileIgnore, computeSurplus, computeSurplusDeclarations), reviewing a PR that changes proof/, or answering whether the proofs are enough."
+description: "Write or change the Lean proofs in declscope's proof/ directory. Read before adding a theorem, changing a definition that Main.lean exposes, changing a Go gate that a leanmodel test holds to the model (qualifyFindingFires, qualifyFindingApplies, boundaryFindingFires, checkSurplus, bindAtScopeSite, boundaryFindingFixOffered, subsumedByReport, surplusNarrowedByTypeFix, the config resolve and File.Apply, Options.Skips, CancelledAbove, NearestOnly, judgeAtScopeSite, reportUnusedScopeSites, scopesiteRemovals.decide, reportUnusedIgnores, silencedByFileIgnore, computeSurplus, computeSurplusDeclarations), reviewing a PR that changes proof/, or answering whether the proofs are enough."
 ---
 
 # Proofs that carry weight
 
 `proof/verify.sh` checks the mechanics: every file is imported and built, no escape hatch such as `sorry`, `axiom`, `native_decide` or `implemented_by` is used, and every theorem rests on the standard axioms only. `Axioms.lean` must list every theorem: rerun `./theorems.sh` into it after adding one. `theorems.sh` lists each line that starts with `theorem <name>`, so never start a doc-comment line with that word. This skill covers what no script can judge, which is whether a theorem says anything.
 
-The proofs replace `spec/*.fsl`, one spec at a time ([#445](https://github.com/mpyw/declscope/issues/445)). A ported spec stays in `spec/` until every spec is ported.
+The proofs replaced the FSL specs that were in `spec/` ([#445](https://github.com/mpyw/declscope/issues/445)). The specs stay readable in git history at `0a53b00`.
 
 ## Port the gate, and name the Go function
 
@@ -19,13 +19,13 @@ The inputs are finite enums, and each stands for something richer in Go: `InName
 
 ## State claims for all inputs, not by example
 
-FSL checked a claim on reachable states, and showed a firing with a `reachable` witness. In Lean state the claim for every input: an independence claim is an equality between the verdict and the verdict with one input changed (`nonTest_ignores_testFiles`), and a widening claim is an implication (`mode_widens`). Such a theorem needs no witness to be non-vacuous. The differential test shows that the verdicts fire.
+The FSL specs checked a claim on reachable states, and showed a firing with a `reachable` witness. In Lean state the claim for every input: an independence claim is an equality between the verdict and the verdict with one input changed (`nonTest_ignores_testFiles`), and a widening claim is an implication (`mode_widens`). Such a theorem needs no witness to be non-vacuous. The differential test shows that the verdicts fire.
 
 Don't port a claim that restates the definition. When a verdict takes no input for a switch, its type already says it ignores the switch: the naming verdict reads neither `rules.boundary` nor `rules.surplus`, so no theorem says so, and `TestNamingAgreesWithLean` checks the Go side under every value of both.
 
 ## Pair a rejected rule with its counterexample
 
-When the spec rejected a rule, define the rule and prove, on one concrete input, that it fails the theorem the current rule meets (`prefix_rule_rejected`, `nonTestCount_rule_rejected` for #443, `withTestsCount_rule_rejected`, `coupled_rule_rejected`). A rule without its counterexample is a rule that a reader can't tell from a guess.
+When a design rejected a rule, define the rule and prove, on one concrete input, that it fails the theorem the current rule meets (`prefix_rule_rejected`, `nonTestCount_rule_rejected` for #443, `withTestsCount_rule_rejected`, `coupled_rule_rejected`). A rule without its counterexample is a rule that a reader can't tell from a guess.
 
 ## Test both sides
 

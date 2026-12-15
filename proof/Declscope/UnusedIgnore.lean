@@ -3,7 +3,7 @@ import Declscope.Scope
 /-!
 # The unused rule on an ignore directive
 
-The model of `spec/unused_ignore.fsl`. The Go code is `reportUnusedIgnores` and
+The model of the retired spec `unused_ignore`. The Go code is `reportUnusedIgnores` and
 `silencedByFileIgnore` in `internal/ignore.go`.
 
 An ignore is unused when it silenced nothing. The report that says so is itself a report of
