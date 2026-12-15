@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
@@ -401,4 +402,402 @@ func leanBoundaryBuild(r leanBoundaryRow) (*collection, *target, *analysis.Pass)
 		ResultOf:  map[*analysis.Analyzer]any{inspect.Analyzer: inspector.New(nil)},
 	}
 	return c, tg, pass
+}
+
+// leanScopes and leanDirectives decode the model's spelling of a scope and of a
+// directive. A directive is written at pos, so that each level is its own
+// physical comment.
+var leanScopes = map[string]scope.Scope{"shared": scope.Shared, "private": scope.Private}
+
+func leanDirective(s string, pos token.Pos) directive.Decl {
+	if s == "none" {
+		return directive.Decl{}
+	}
+	return directive.Decl{Scope: leanScopes[s], HasScope: true, ScopePos: pos}
+}
+
+var leanUnusedModes = map[string]rule.UnusedMode{
+	"off": rule.UnusedModeOff, "loose": rule.UnusedModeLoose, "strict": rule.UnusedModeStrict,
+}
+
+var leanSurplusModes = map[string]rule.SurplusMode{
+	"off": rule.SurplusModeOff, "loose": rule.SurplusModeLoose, "strict": rule.SurplusModeStrict,
+}
+
+func leanName(base string, exported bool) string {
+	if exported {
+		return strings.ToUpper(base[:1]) + base[1:]
+	}
+	return base
+}
+
+// leanScopeRow is one row of Scope.Input.all with its verdicts.
+type leanScopeRow struct {
+	Kind              string `json:"kind"`
+	Exported          bool   `json:"exported"`
+	UnexportedDefault string `json:"unexportedDefault"`
+	Decl              string `json:"decl"`
+	Block             string `json:"block"`
+	Type              string `json:"type"`
+	File              string `json:"file"`
+	Scope             string `json:"scope"`
+	BoundAt           string `json:"boundAt"`
+	Decided           bool   `json:"decided"`
+}
+
+const leanScopeInputs = 3 * 2 * 2 * 3 * 3 * 3 * 3
+
+// leanScopeKinds are the Go kinds a row's kind stands for. A function is never
+// in a block, so it stands only for rows without one.
+func leanScopeKinds(r leanScopeRow) []kind {
+	switch r.Kind {
+	case "packageLevel":
+		if r.Block == "none" {
+			return []kind{kindVar, kindConst, kindType, kindFunc}
+		}
+		return []kind{kindVar, kindConst, kindType}
+	case "member":
+		return []kind{kindField, kindMethod}
+	}
+	return []kind{kindMethod}
+}
+
+// leanBoundLevels is how Go names the level the model names. A block is
+// merged into the directive of the spec it holds, and into the container of a
+// member.
+func leanBoundLevel(kindName, level string) boundLevel {
+	switch level {
+	case "decl":
+		return boundAtDecl
+	case "block":
+		if kindName == "member" {
+			return boundAtContainer
+		}
+		return boundAtDecl
+	case "type":
+		return boundAtContainer
+	case "file":
+		return boundAtFile
+	}
+	return boundAtDefault
+}
+
+func TestScopeAgreesWithLean(t *testing.T) {
+	rows := leanTable[leanScopeRow](t, "scope")
+	if len(rows) != leanScopeInputs {
+		t.Fatalf("the Lean model gave %d inputs, want %d", len(rows), leanScopeInputs)
+	}
+	seen := make(map[leanScopeRow]bool)
+	realized, unrealized := map[string]int{}, 0
+	for _, r := range rows {
+		key := r
+		key.Scope, key.BoundAt, key.Decided = "", "", false
+		if seen[key] {
+			t.Fatalf("the Lean model gave %+v twice", key)
+		}
+		seen[key] = true
+		// A level that does not reach the kind has nowhere to be written in
+		// Go: no type holds a package-level declaration or a method, and no
+		// block holds a method. Scope.unreached_level_unread says the model
+		// does not read it either.
+		if r.Kind != "member" && r.Type != "none" || r.Kind == "method" && r.Block != "none" {
+			unrealized++
+			continue
+		}
+		own, block, typ, file := leanDirective(r.Decl, 1), leanDirective(r.Block, 2), leanDirective(r.Type, 3), leanDirective(r.File, 4)
+		dir, container := own, directive.Decl{}
+		switch r.Kind {
+		case "packageLevel":
+			dir = block.Merge(own)
+		case "member":
+			container = block.Merge(typ)
+		}
+		opts := DefaultOptions()
+		opts.Unexported = leanScopes[r.UnexportedDefault]
+		name := leanName("load", r.Exported)
+		for _, k := range leanScopeKinds(r) {
+			c := &collection{}
+			sc, _, at, decided := c.bindAtScopeSite(opts, name, dir, container, file)
+			if sc != leanScopes[r.Scope] || at != leanBoundLevel(r.Kind, r.BoundAt) || decided != r.Decided {
+				t.Errorf("%s %s, row %+v: Go scope %v bound at %v decided %v", k, name, r, sc, at, decided)
+			}
+			realized["kind "+r.Kind]++
+			realized["boundAt "+r.BoundAt]++
+			if decided {
+				realized["decided"]++
+			}
+		}
+	}
+	for _, k := range []string{"kind packageLevel", "kind member", "kind method", "boundAt decl", "boundAt block", "boundAt type", "boundAt file", "boundAt default", "decided"} {
+		if realized[k] == 0 {
+			t.Errorf("no input with %s was written as Go", k)
+		}
+	}
+	t.Logf("%d inputs, %d that no Go declaration holds", len(rows), unrealized)
+}
+
+// leanTypeBuild writes a type t in user.go and its members as Go structures,
+// each resolved as the collector resolves it. A member is a struct field, or
+// with asInterface the method name of an interface.
+type leanTypeMember struct {
+	exported bool
+	own      string
+}
+
+func leanTypeBuild(opts Options, typeExported bool, typeOwn, block, file string, members []leanTypeMember, asInterface bool) (*collection, *target, []*target) {
+	pkg := types.NewPackage("example.com/p", "p")
+	user := &fileInfo{path: "/p/user.go", ns: "user", scope: leanDirective(file, 4)}
+	typeName := leanName("thing", typeExported)
+	typeObj := types.NewTypeName(token.NoPos, pkg, typeName, nil)
+	c := &collection{byObj: map[types.Object]*target{}, byFile: map[*ast.File]*fileInfo{}, refs: map[types.Object][]ref{}}
+	typ := &target{obj: typeObj, ident: ast.NewIdent(typeName), kind: kindType, file: user, dir: leanDirective(block, 2).Merge(leanDirective(typeOwn, 3)), anchor: 50}
+	c.addToCollection(opts, typ, directive.Decl{})
+	var out []*target
+	for i, m := range members {
+		name := leanName(string(rune('a'+i)), m.exported)
+		k, obj := kindField, types.Object(types.NewField(token.NoPos, pkg, name, types.Typ[types.Int], false))
+		if asInterface {
+			k, obj = kindMethod, types.NewFunc(token.NoPos, pkg, name, types.NewSignatureType(nil, nil, nil, nil, nil, false))
+		}
+		mt := &target{
+			obj: obj, ident: ast.NewIdent(name), kind: k, file: user, contained: true,
+			owner: typeName, ownerObj: typeObj, dir: leanDirective(m.own, token.Pos(10+i)), anchor: token.Pos(100 + i),
+		}
+		c.addToCollection(opts, mt, typ.dir)
+		out = append(out, mt)
+	}
+	return c, typ, out
+}
+
+// leanTypeFixRow is one row of Scope.Run.typeFixTable with its verdict.
+type leanTypeFixRow struct {
+	TypeExported      bool   `json:"typeExported"`
+	UnexportedDefault string `json:"unexportedDefault"`
+	TypeOwn           string `json:"typeOwn"`
+	Block             string `json:"block"`
+	File              string `json:"file"`
+	Unused            string `json:"unused"`
+	Members           []struct {
+		Exported bool   `json:"exported"`
+		Own      string `json:"own"`
+	} `json:"members"`
+	FixOffered bool `json:"fixOffered"`
+}
+
+const leanTypeFixInputs = 2 * 2 * 3 * 3 * 3 * 3 * (1 + 6 + 36)
+
+func TestTypeFixAgreesWithLean(t *testing.T) {
+	rows := leanTable[leanTypeFixRow](t, "typefix")
+	if len(rows) != leanTypeFixInputs {
+		t.Fatalf("the Lean model gave %d inputs, want %d", len(rows), leanTypeFixInputs)
+	}
+	seen := make(map[string]bool)
+	offered := map[bool]int{}
+	for _, r := range rows {
+		key, _ := json.Marshal(struct {
+			leanTypeFixRow
+			FixOffered bool `json:"fixOffered,omitempty"`
+		}{leanTypeFixRow: r})
+		if seen[string(key)] {
+			t.Fatalf("the Lean model gave %s twice", key)
+		}
+		seen[string(key)] = true
+		opts := DefaultOptions()
+		opts.Unexported = leanScopes[r.UnexportedDefault]
+		opts.Unused = leanUnusedModes[r.Unused]
+		var members []leanTypeMember
+		for _, m := range r.Members {
+			members = append(members, leanTypeMember{exported: m.Exported, own: m.Own})
+		}
+		for _, asInterface := range []bool{false, true} {
+			c, typ, _ := leanTypeBuild(opts, r.TypeExported, r.TypeOwn, r.Block, r.File, members, asInterface)
+			if got := c.boundaryFindingFixOffered(opts, typ); got != r.FixOffered {
+				t.Errorf("interface %v, row %+v: Go fix offered %v, Lean %v", asInterface, r, got, r.FixOffered)
+			}
+			offered[r.FixOffered]++
+		}
+	}
+	if offered[true] == 0 || offered[false] == 0 {
+		t.Errorf("the fix was offered on %d inputs and withheld on %d: want both", offered[true], offered[false])
+	}
+}
+
+// leanNarrowRow is one row of Scope.Run.narrowTable with its verdicts.
+type leanNarrowRow struct {
+	Pass              string             `json:"pass"`
+	Surplus           string             `json:"surplus"`
+	UnexportedDefault string             `json:"unexportedDefault"`
+	Blind             bool               `json:"blind"`
+	Members           []leanNarrowMember `json:"members"`
+}
+
+type leanNarrowMember struct {
+	Exported bool   `json:"exported"`
+	Own      string `json:"own"`
+	Reach    string `json:"reach"`
+	Excused  bool   `json:"excused"`
+	Narrowed bool   `json:"narrowed"`
+}
+
+const leanNarrowInputs = 2 * 3 * 2 * 2 * (1 + 48 + 48*48)
+
+func TestNarrowAgreesWithLean(t *testing.T) {
+	rows := leanTable[leanNarrowRow](t, "narrow")
+	if len(rows) != leanNarrowInputs {
+		t.Fatalf("the Lean model gave %d inputs, want %d", len(rows), leanNarrowInputs)
+	}
+	seen := make(map[string]bool)
+	narrowed := map[bool]int{}
+	for _, r := range rows {
+		key := r
+		key.Members = slices.Clone(r.Members)
+		for i := range key.Members {
+			key.Members[i].Narrowed = false
+		}
+		k, _ := json.Marshal(key)
+		if seen[string(k)] {
+			t.Fatalf("the Lean model gave %s twice", k)
+		}
+		seen[string(k)] = true
+		excused := slices.ContainsFunc(r.Members, func(m leanNarrowMember) bool { return m.Excused })
+		// An excuse is an ignore of the surplus rule on the member, or an
+		// exported name declared on its line. A pass that cannot read every
+		// file is the partial pass (unseenFiles.all), or one where an
+		// excluded file writes a name, or where a file is not Go.
+		excuses := []bool{false}
+		if excused {
+			excuses = []bool{false, true}
+		}
+		blinds := []string{""}
+		if r.Blind {
+			blinds = []string{"names", "nonGo"}
+		}
+		for _, bySibling := range excuses {
+			for _, blind := range blinds {
+				opts := DefaultOptions()
+				opts.Unexported = leanScopes[r.UnexportedDefault]
+				opts.Surplus = leanSurplusModes[r.Surplus]
+				var members []leanTypeMember
+				for _, m := range r.Members {
+					members = append(members, leanTypeMember{exported: m.Exported, own: m.Own})
+				}
+				c, typ, mts := leanNarrowBuild(opts, members, r.Pass == "partial", blind)
+				order := &fileInfo{path: "/p/order.go", ns: "order"}
+				orderTest := &fileInfo{path: "/p/order_test.go", ns: "order"}
+				var unspelled []*target
+				for i, m := range r.Members {
+					mt := mts[i]
+					switch m.Reach {
+					case "spelled":
+						c.refs[mt.obj] = []ref{{node: ast.NewIdent(mt.obj.Name()), file: order}}
+					case "spelledInTest":
+						c.refs[mt.obj] = []ref{{node: ast.NewIdent(mt.obj.Name()), file: orderTest}}
+					case "unspelled":
+						unspelled = append(unspelled, mt)
+					}
+					if m.Excused && bySibling {
+						sibling := &target{
+							obj: types.NewField(token.NoPos, typ.obj.Pkg(), "Z"+mt.obj.Name(), types.Typ[types.Int], false), kind: kindField,
+							file: mt.file, contained: true, owner: mt.owner, ownerObj: mt.ownerObj, anchor: mt.anchor,
+						}
+						sibling.ident = ast.NewIdent(sibling.obj.Name())
+						c.addToCollection(opts, sibling, typ.dir)
+					} else if m.Excused {
+						mt.dir.Ignores = []directive.Ignore{{Pos: token.Pos(200 + i), Rules: []rule.Rule{rule.Surplus}}}
+					}
+				}
+				pass := leanPass(typ.obj.Pkg())
+				if s := c.surplusJudged(pass); !s.blind {
+					if !s.gathered {
+						s.gathered, s.reached = true, c.surplusReached(pass)
+					}
+					for _, mt := range unspelled {
+						s.reached[mt.obj] = true
+					}
+				}
+				got := c.surplusNarrowedByTypeFix(pass, opts, typ)
+				for i, m := range r.Members {
+					if slices.Contains(got, mts[i]) != m.Narrowed {
+						t.Errorf("excused by a sibling %v, blind by %q, member %d of row %+v: Go narrowed %v, Lean %v", bySibling, blind, i, r, !m.Narrowed, m.Narrowed)
+					}
+					narrowed[m.Narrowed]++
+				}
+			}
+		}
+	}
+	if narrowed[true] == 0 || narrowed[false] == 0 {
+		t.Errorf("%d members narrowed and %d not: want both", narrowed[true], narrowed[false])
+	}
+}
+
+// leanNarrowBuild writes a type that states nothing, with its members, for a
+// pass that is partial or blind for the reason named.
+func leanNarrowBuild(opts Options, members []leanTypeMember, partial bool, blind string) (*collection, *target, []*target) {
+	c, typ, mts := leanTypeBuild(opts, false, "none", "none", "none", members, false)
+	c.unseenScan = &unseenFiles{names: map[string]bool{}, linknamed: map[string]bool{}, all: partial}
+	switch blind {
+	case "names":
+		c.unseenScan.names["gen"] = true
+	case "nonGo":
+		c.unseenScan.nonGo = true
+	}
+	return c, typ, mts
+}
+
+func leanPass(pkg *types.Package) *analysis.Pass {
+	return &analysis.Pass{
+		Pkg:       pkg,
+		TypesInfo: &types.Info{},
+		Fset:      token.NewFileSet(),
+		ResultOf:  map[*analysis.Analyzer]any{inspect.Analyzer: inspector.New(nil)},
+	}
+}
+
+// leanMemberRow is one row of Scope.Run.memberTable with its verdict.
+type leanMemberRow struct {
+	Pass              string `json:"pass"`
+	Widened           bool   `json:"widened"`
+	TypeExported      bool   `json:"typeExported"`
+	UnexportedDefault string `json:"unexportedDefault"`
+	TypeOwn           string `json:"typeOwn"`
+	Block             string `json:"block"`
+	File              string `json:"file"`
+	Exported          bool   `json:"exported"`
+	Own               string `json:"own"`
+	Gate              bool   `json:"gate"`
+}
+
+const leanMemberInputs = 2 * 2 * 2 * 2 * 3 * 3 * 3 * 2 * 3
+
+func TestMemberFixAgreesWithLean(t *testing.T) {
+	rows := leanTable[leanMemberRow](t, "member")
+	if len(rows) != leanMemberInputs {
+		t.Fatalf("the Lean model gave %d inputs, want %d", len(rows), leanMemberInputs)
+	}
+	seen := make(map[leanMemberRow]bool)
+	gates := map[bool]int{}
+	for _, r := range rows {
+		key := r
+		key.Gate = false
+		if seen[key] {
+			t.Fatalf("the Lean model gave %+v twice", key)
+		}
+		seen[key] = true
+		opts := DefaultOptions()
+		opts.Unexported = leanScopes[r.UnexportedDefault]
+		for _, asInterface := range []bool{false, true} {
+			c, typ, mts := leanTypeBuild(opts, r.TypeExported, r.TypeOwn, r.Block, r.File, []leanTypeMember{{exported: r.Exported, own: r.Own}}, asInterface)
+			c.unseenScan = &unseenFiles{names: map[string]bool{}, linknamed: map[string]bool{}, all: r.Pass == "partial"}
+			widened := map[types.Object]bool{typ.obj: r.Widened}
+			m := mts[0]
+			got := c.boundaryFindingFixOffered(opts, m) && !c.subsumedByReport(&analysis.Pass{}, m, finding{rule: rule.Boundary}, widened)
+			if got != r.Gate {
+				t.Errorf("interface %v, row %+v: Go writes the member's fix %v, Lean %v", asInterface, r, got, r.Gate)
+			}
+			gates[r.Gate]++
+		}
+	}
+	if gates[true] == 0 || gates[false] == 0 {
+		t.Errorf("the member's fix was written on %d inputs and dropped on %d: want both", gates[true], gates[false])
+	}
 }
