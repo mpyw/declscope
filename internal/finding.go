@@ -94,10 +94,8 @@ func (c *collection) findingsOf(pass *analysis.Pass, opts Options, t *target) []
 	// An exported declaration resolves to shared scope unless a directive
 	// narrows it, so the one test below covers both: what is reachable from
 	// outside carries no boundary, and what an author narrowed does.
-	if opts.Boundary.Reports() && t.scope == scope.Private {
-		if f, ok := c.boundaryFinding(pass, opts, t); ok {
-			out = append(out, f)
-		}
+	if c.boundaryFindingFires(opts, t) {
+		out = append(out, c.boundaryFinding(pass, opts, t))
 	}
 	if f, ok := c.qualifyFinding(pass, opts, t); ok {
 		out = append(out, f)
@@ -121,14 +119,18 @@ func (c *collection) findingsOf(pass *analysis.Pass, opts Options, t *target) []
 	return out
 }
 
-// boundaryFinding reports a declaration that is private to its namespace but is
-// referenced from outside it.
-func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *target) (finding, bool) {
-	offenders := c.crossings(t)
-	if len(offenders) == 0 {
-		return finding{}, false
-	}
+// boundaryFindingFires reports whether the boundary rule reports t: the rule
+// is on, t is private to its namespace, and another namespace uses it. It is
+// the whole gate, and it reads no other rule's switch. proof/Declscope/BoundaryOff.lean
+// models it, and a leanmodel test holds it to the model.
+func (c *collection) boundaryFindingFires(opts Options, t *target) bool {
+	return opts.Boundary.Reports() && t.scope == scope.Private && len(c.crossings(t)) > 0
+}
 
+// boundaryFinding words the boundary rule's finding on t, and offers its fix.
+// boundaryFindingFires decides whether there is one.
+func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *target) finding {
+	offenders := c.crossings(t)
 	f := finding{rule: rule.Boundary, decl: t.name(), pos: t.ident.Pos()}
 	// The message names the level that decided, not the level a reader might
 	// assume: a field takes its type's directive and any declaration takes its
@@ -167,14 +169,14 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 	// unused. Offering the fix there would produce a diagnostic that did not
 	// exist before, so it is withheld at every level that supplied the scope.
 	if t.boundAt != boundAtDefault {
-		return f, true
+		return f
 	}
 	// Widening a type also decides what its members' own directives bind. A
 	// member's //declscope:shared that the widened type would leave binding
 	// nothing withholds the fix for the same reason, and nothing then subsumes
 	// the fix of a member that crosses, so each such member gets its own.
 	if t.kind == kindType && c.unboundAtScopeSite(opts, t, scope.Shared) {
-		return f, true
+		return f
 	}
 	fix := c.directiveInsertionFix(pass, t, scope.Shared)
 	// The directive reaches the type's members too, so under strict a member
@@ -193,7 +195,7 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 		}
 	}
 	f.fixes = append(f.fixes, fix)
-	return f, true
+	return f
 }
 
 // qualifyFinding requires a package-level declaration to carry its namespace
@@ -211,19 +213,10 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 // Whether it applies at all depends on rules.naming.qualify, which defaults
 // to never: the convention is opt-in. See rule.QualifyMode and DefaultOptions.
 func (c *collection) qualifyFinding(pass *analysis.Pass, opts Options, t *target) (finding, bool) {
-	if !c.qualifyFindingApplies(pass, opts, t) {
+	if !c.qualifyFindingFires(pass, opts, t) {
 		return finding{}, false
 	}
 	name := t.obj.Name()
-	if namespace.Contains(name, t.file.ns) {
-		return finding{}, false
-	}
-	// A configured vocabulary word carries the namespace the way its own
-	// spelling would, under the same test: word boundary on the left, free
-	// right edge. It widens what counts as carrying, never what is asked.
-	if slices.ContainsFunc(opts.Vocabulary[namespace.Key(t.file.ns)], func(word string) bool { return namespace.Contains(name, word) }) {
-		return finding{}, false
-	}
 	// The merged rename can be taken where the plain prefix is not: in
 	// userRepository, load and repositoryLoad both merge to userRepositoryLoad,
 	// and repository merges to the namespace, which often names a type of the
@@ -275,6 +268,25 @@ func (c *collection) qualifyFinding(pass *analysis.Pass, opts Options, t *target
 		f.fixes = append(f.fixes, fix)
 	}
 	return f, true
+}
+
+// qualifyFindingFires reports whether the naming rule reports t: the rule
+// asks something of t, and t's name does not carry its namespace. It reads
+// neither rules.naming.fix nor another rule's switch.
+// proof/Declscope/Naming.lean models it, and a leanmodel test holds it to the
+// model.
+func (c *collection) qualifyFindingFires(pass *analysis.Pass, opts Options, t *target) bool {
+	if !c.qualifyFindingApplies(pass, opts, t) {
+		return false
+	}
+	name := t.obj.Name()
+	if namespace.Contains(name, t.file.ns) {
+		return false
+	}
+	// A configured vocabulary word carries the namespace the way its own
+	// spelling would, under the same test: word boundary on the left, free
+	// right edge. It widens what counts as carrying, never what is asked.
+	return !slices.ContainsFunc(opts.Vocabulary[namespace.Key(t.file.ns)], func(word string) bool { return namespace.Contains(name, word) })
 }
 
 // qualifyFindingApplies reports whether the naming rule asks anything of a
