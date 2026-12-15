@@ -125,6 +125,9 @@ t_ignore_unseen=(go test -tags leanmodel -count=1 -run TestIgnoreUnseenAgreesWit
 t_shrink_ignore=(go test -tags leanmodel -count=1 -run TestShrinkIgnoreAgreesWithLean ./internal/shrink)
 t_shrink=(go test -tags leanmodel -count=1 -run TestShrinkAgreesWithLean ./internal/shrink)
 t_shrink_judge=(go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink)
+t_whole_agree=(go test -tags leanmodel -count=1 -run TestWholeAgreesWithLean ./internal)
+t_whole_fix=(go test -tags leanmodel -count=1 -run TestWholeFixSettles ./internal)
+t_whole_relations=(go test -tags leanmodel -count=1 -run TestWholeRelations ./internal)
 
 # The namespace count (namespacesForFinding). A test declaration counts every
 # file, and a non-test one the non-test files alone: Naming.test_ignores_nonTestCount
@@ -651,6 +654,22 @@ control "the Lean port releases a loser twice" proof/Declscope/ShrinkClaim.lean 
 control "the Lean port lets a fix keep a claimed name" proof/Declscope/ShrinkClaim.lean \
     's/F i && \(List\.range n\)\.any fun j => F j && before first j i && clash name j i/F i \&\& (List.range n).any fun j => F j \&\& before first j i \&\& clash name j i \&\& first j/' \
     bash -c 'cd proof && lake build Declscope'
+# The whole analyzer on generated packages (lean_whole_test.go). The counts
+# collect.go hands the naming rule, and Naming.Input.Valid on them; what a
+# test file may change (Naming.nonTest_ignores_testFiles, the #443 shape at
+# its source); and what report composes, which Scope.members_settle pins.
+control "collect counts a test file's namespace without the test files" internal/collect.go \
+    's/\t\tif !fi\.isTest\(\) \{\n\t\t\tseen\[/\t\tif true || !fi.isTest() {\n\t\t\tseen[/' \
+    "${t_whole_relations[@]}"
+control "collect counts a file that declares nothing" internal/collect.go \
+    's/\t\tif !fi\.declaresSomething\(\) \{/\t\tif false \&\& !fi.declaresSomething() {/' \
+    "${t_whole_agree[@]}"
+control "collect counts no test file with the test files" internal/collect.go \
+    's/\t\tseenWithTests\[fi\.key\(\)\] = true\n\t\tif !fi\.isTest\(\) \{\n\t\t\tseen\[fi\.key\(\)\] = true\n/\t\tif !fi.isTest() {\n\t\t\tseen[fi.key()] = true\n\t\t\tseenWithTests[fi.key()] = true\n/' \
+    "${t_whole_agree[@]}"
+control "the report widens a type whose fix is withheld" internal/report.go \
+    's/\t\t\tif f\.widens\(t\) \{/\t\t\tif f.rule == rule.Boundary \&\& t.kind == kindType {/' \
+    "${t_whole_fix[@]}"
 echo
 if [ "$ran" -eq 0 ]; then
     echo "no control ran in shard $shard" >&2
