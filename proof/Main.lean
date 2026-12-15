@@ -5,7 +5,8 @@ import Declscope
 The model as a program, for the differential tests in `internal/`. `declscopemodel naming`
 prints one JSON object per input of `Naming.Input.all`, with the inputs and the verdicts.
 `declscopemodel boundary` does the same for `BoundaryOff.Input.all`. `declscopemodel scope`,
-`typefix`, `narrow` and `member` print the tables of `Scope`.
+`typefix`, `narrow` and `member` print the tables of `Scope`. `values` and `vocabulary`
+print the tables of `Config`, and `filter` the table of `Filter`.
 -/
 
 open Lean (Json toJson)
@@ -152,6 +153,43 @@ def memberRow : Scope.Pass × Bool × Scope.Run × Scope.Member → Json
     ("own", toJson (Scope.dirName m.own)),
     ("gate", toJson (r.memberGate p widened m))])
 
+def Declscope.Config.Value.name : Config.Value → String
+  | .builtin => "builtin"
+  | .first => "first"
+  | .second => "second"
+
+def valueRow (c : List (Option Config.Value)) : Json :=
+  Json.mkObj [
+    ("chain", Json.arr (c.map fun s => toJson (s.map (·.name) |>.getD "unset")).toArray),
+    ("value", toJson (Config.pick c .builtin).name)]
+
+def Declscope.Config.Word.name : Config.Word → String
+  | .w1 => "w1"
+  | .w2 => "w2"
+
+def wordsJson (ws : List Config.Word) : Json := Json.arr (ws.map fun w => toJson w.name).toArray
+
+def entryJson : Config.Entry Config.Word → Json
+  | none => Json.null
+  | some ws => wordsJson ws
+
+def vocabularyRow (c : List Config.VocabFile) : Json :=
+  Json.mkObj [
+    ("chain", Json.arr (c.map fun f => Json.mkObj [
+      ("a", entryJson f.a),
+      ("b", entryJson f.b)]).toArray),
+    ("a", wordsJson (Config.vocabulary (c.map (·.at)) .a)),
+    ("b", wordsJson (Config.vocabulary (c.map (·.at)) .b))]
+
+def filterRow (c : List Filter.Level) : Json :=
+  Json.mkObj [
+    ("chain", Json.arr (c.map fun l => Json.mkObj [
+      ("only", toJson l.only),
+      ("omit", toJson l.omits)]).toArray),
+    ("skips", toJson (Filter.resolve c).skips),
+    ("cancelled", toJson (Filter.resolve c).cancelledAbove),
+    ("nearestOnly", toJson ((Filter.nearestOnly c).map Int.ofNat |>.getD (-1)))]
+
 def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
   match args with
@@ -173,6 +211,15 @@ def main (args : List String) : IO UInt32 := do
   | ["member"] =>
     for r in Scope.Run.memberTable do out.putStrLn (memberRow r).compress
     return 0
+  | ["values"] =>
+    for c in Config.valueTable do out.putStrLn (valueRow c).compress
+    return 0
+  | ["vocabulary"] =>
+    for c in Config.vocabTable do out.putStrLn (vocabularyRow c).compress
+    return 0
+  | ["filter"] =>
+    for c in Filter.table do out.putStrLn (filterRow c).compress
+    return 0
   | _ =>
-    IO.eprintln "usage: declscopemodel naming|boundary|scope|typefix|narrow|member"
+    IO.eprintln "usage: declscopemodel naming|boundary|scope|typefix|narrow|member|values|vocabulary|filter"
     return 2

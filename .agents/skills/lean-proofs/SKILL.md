@@ -1,6 +1,6 @@
 ---
 name: lean-proofs
-description: "Write or change the Lean proofs in declscope's proof/ directory, or port an FSL spec from spec/ to Lean. Read before adding a theorem, changing a definition that Main.lean exposes, changing a Go gate that a leanmodel test holds to the model (qualifyFindingFires, qualifyFindingApplies, boundaryFindingFires, checkSurplus, bindAtScopeSite, boundaryFindingFixOffered, subsumedByReport, surplusNarrowedByTypeFix), reviewing a PR that changes proof/, or answering whether the proofs are enough."
+description: "Write or change the Lean proofs in declscope's proof/ directory, or port an FSL spec from spec/ to Lean. Read before adding a theorem, changing a definition that Main.lean exposes, changing a Go gate that a leanmodel test holds to the model (qualifyFindingFires, qualifyFindingApplies, boundaryFindingFires, checkSurplus, bindAtScopeSite, boundaryFindingFixOffered, subsumedByReport, surplusNarrowedByTypeFix, the config resolve and File.Apply, Options.Skips, CancelledAbove, NearestOnly), reviewing a PR that changes proof/, or answering whether the proofs are enough."
 ---
 
 # Proofs that carry weight
@@ -11,7 +11,7 @@ The proofs replace `spec/*.fsl`, one spec at a time ([#445](https://github.com/m
 
 ## Port the gate, and name the Go function
 
-Each verdict in the model is a port of one Go function, named in its doc comment: `Naming.Input.fires` is `qualifyFindingFires`, `Naming.Input.applies` is `qualifyFindingApplies`, `BoundaryOff.Input.boundaryFires` is `boundaryFindingFires`, `BoundaryOff.Input.surplusFires` is `checkSurplus`, `Scope.Input.scope` is `bindAtScopeSite`, `Scope.Run.typeFixOffered` is `boundaryFindingFixOffered` on a type, `Scope.Run.memberGate` is `boundaryFindingFixOffered` and `subsumedByReport` on a member, and `Scope.Run.narrowable` is `surplusNarrowedByTypeFix`. When the Go gate is spread over several call sites, extract it into one function first, so that the test can call the same function the analyzer calls. Don't change a ported definition to make a proof easier. Prove a lemma about it instead.
+Each verdict in the model is a port of one Go function, named in its doc comment: `Naming.Input.fires` is `qualifyFindingFires`, `Naming.Input.applies` is `qualifyFindingApplies`, `BoundaryOff.Input.boundaryFires` is `boundaryFindingFires`, `BoundaryOff.Input.surplusFires` is `checkSurplus`, `Scope.Input.scope` is `bindAtScopeSite`, `Scope.Run.typeFixOffered` is `boundaryFindingFixOffered` on a type, `Scope.Run.memberGate` is `boundaryFindingFixOffered` and `subsumedByReport` on a member, `Scope.Run.narrowable` is `surplusNarrowedByTypeFix`, `Config.pick` and `Config.vocabulary` are `File.Apply` down the chain that `resolve` in `internal/config` reads, and `Filter.Options.skips` and `cancelledAbove` are `Options.Skips` and `Options.CancelledAbove`. When the Go gate is spread over several call sites, extract it into one function first, so that the test can call the same function the analyzer calls. Don't change a ported definition to make a proof easier. Prove a lemma about it instead.
 
 ## Say what the model leaves out
 
@@ -32,7 +32,7 @@ When the spec rejected a rule, define the rule and prove, on one concrete input,
 | Link | Compared with | Test |
 | --- | --- | --- |
 | The proofs | The model, for every input | `proof/verify.sh` |
-| The model | The Go gates, on every input of the model's table that Go structures can hold | `internal/leanmodel_test.go`, build tag `leanmodel`, through `declscopemodel` (`proof/Main.lean`) |
+| The model | The Go gates, on every input of the model's table that Go structures can hold | `internal/leanmodel_test.go` and `internal/config/leanmodel_test.go`, build tag `leanmodel`, through `declscopemodel` (`proof/Main.lean`). The config tests write each row as config files on disk and call `resolve` |
 
 `Main.lean` prints the model's table, every input once. The Go test checks that it read the whole product, with no input twice, and writes each input as Go structures every way that can hold it: each kind of declaration, each switch the verdict must not read, each realization of a place of the namespace, the vocabulary included. An input no Go declaration holds, such as an exported `main`, is counted and logged, and a floor fails the test when a kind or a place of the namespace is never written. A missing model binary fails the test.
 
