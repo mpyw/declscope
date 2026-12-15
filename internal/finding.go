@@ -158,24 +158,7 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 		})
 	}
 
-	// When the author stated the scope ON THE DECLARATION, the conflict is
-	// between two explicit decisions and only they can resolve it: surplus
-	// would have -fix silently overwrite the directive they wrote.
-	//
-	// A scope inherited from the containing type or from the file is a default,
-	// and a directive inserted on the declaration states an exception to it
-	// rather than overwriting a decision — but inserting one would also leave
-	// the outer directive binding one declaration fewer, which can make it
-	// unused. Offering the fix there would produce a diagnostic that did not
-	// exist before, so it is withheld at every level that supplied the scope.
-	if t.boundAt != boundAtDefault {
-		return f
-	}
-	// Widening a type also decides what its members' own directives bind. A
-	// member's //declscope:shared that the widened type would leave binding
-	// nothing withholds the fix for the same reason, and nothing then subsumes
-	// the fix of a member that crosses, so each such member gets its own.
-	if t.kind == kindType && c.unboundAtScopeSite(opts, t, scope.Shared) {
+	if !c.boundaryFixOffered(opts, t) {
 		return f
 	}
 	fix := c.directiveInsertionFix(pass, t, scope.Shared)
@@ -196,6 +179,31 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 	}
 	f.fixes = append(f.fixes, fix)
 	return f
+}
+
+// boundaryFixOffered reports whether the boundary finding on t carries the fix
+// that inserts //declscope:shared on it. It is the whole guard, apart from what
+// report.go drops (subsumedByReport). proof/Declscope/Scope.lean models it, and
+// a leanmodel test holds it to the model.
+func (c *collection) boundaryFixOffered(opts Options, t *target) bool {
+	// When the author stated the scope ON THE DECLARATION, the conflict is
+	// between two explicit decisions and only they can resolve it: surplus
+	// would have -fix silently overwrite the directive they wrote.
+	//
+	// A scope inherited from the containing type or from the file is a default,
+	// and a directive inserted on the declaration states an exception to it
+	// rather than overwriting a decision — but inserting one would also leave
+	// the outer directive binding one declaration fewer, which can make it
+	// unused. Offering the fix there would produce a diagnostic that did not
+	// exist before, so it is withheld at every level that supplied the scope.
+	if t.boundAt != boundAtDefault {
+		return false
+	}
+	// Widening a type also decides what its members' own directives bind. A
+	// member's //declscope:shared that the widened type would leave binding
+	// nothing withholds the fix for the same reason, and nothing then subsumes
+	// the fix of a member that crosses, so each such member gets its own.
+	return t.kind != kindType || !c.unboundAtScopeSite(opts, t, scope.Shared)
 }
 
 // qualifyFinding requires a package-level declaration to carry its namespace

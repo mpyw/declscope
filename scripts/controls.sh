@@ -106,6 +106,10 @@ rebuild_lean() { (cd proof && lake build declscopemodel >/dev/null 2>&1); }
 
 t_naming=(go test -tags leanmodel -count=1 -run TestNamingAgreesWithLean ./internal)
 t_boundary=(go test -tags leanmodel -count=1 -run TestBoundaryOffAgreesWithLean ./internal)
+t_scope=(go test -tags leanmodel -count=1 -run TestScopeAgreesWithLean ./internal)
+t_typefix=(go test -tags leanmodel -count=1 -run TestTypeFixAgreesWithLean ./internal)
+t_narrow=(go test -tags leanmodel -count=1 -run TestNarrowAgreesWithLean ./internal)
+t_member=(go test -tags leanmodel -count=1 -run TestMemberFixAgreesWithLean ./internal)
 
 # The namespace count (namespacesForFinding). A test declaration counts every
 # file, and a non-test one the non-test files alone: Naming.test_ignores_nonTestCount
@@ -189,6 +193,78 @@ control "the Lean port counts the non-test files for every declaration" proof/De
     bash -c 'cd proof && lake build Declscope'
 control "the Lean port silences surplus while boundary is off" proof/Declscope/BoundaryOff.lean \
     's/def Input\.surplusFires \(i : Input\) : Bool := !i\.surplusOff && i\.surplusJudged/def Input.surplusFires (i : Input) : Bool := !i.surplusOff \&\& !i.boundaryOff \&\& i.surplusJudged/' \
+    bash -c 'cd proof && lake build Declscope'
+
+# Scope resolution (bindAtScopeSite, Decl.Merge, isInertScopeSite):
+# Scope.Input.scope, boundAt and decided.
+control "the file outranks the container" internal/scopesite.go \
+    's/chain := \[\]directive\.Decl\{dir, dir\.BeneathScope\(\), container, container\.BeneathScope\(\), file\}/chain := []directive.Decl{dir, dir.BeneathScope(), file, container, container.BeneathScope()}/' \
+    "${t_scope[@]}"
+control "a spec's own directive does not replace its block's" internal/directive/directive.go \
+    's/\tif inner\.HasScope \{\n\t\tif d\.HasScope \{/\tif inner.HasScope \&\& !d.HasScope {\n\t\tif d.HasScope {/' \
+    "${t_scope[@]}"
+control "a type's directive is named as the member's own" internal/scopesite.go \
+    's/levels := \[\]boundLevel\{boundAtDecl, boundAtDecl, boundAtContainer, boundAtContainer, boundAtFile\}/levels := []boundLevel{boundAtDecl, boundAtDecl, boundAtDecl, boundAtContainer, boundAtFile}/' \
+    "${t_scope[@]}"
+control "exportedness does not fix the scope a directive is judged against" internal/scopesite.go \
+    's/\tif isExported\(name\) \{\n\t\treturn scope\.Shared, true\n/\tif isExported(name) {\n\t\treturn scope.Shared, false\n/' \
+    "${t_scope[@]}"
+# The boundary fix (boundaryFixOffered, unboundAtScopeSite): Scope.Run.typeFixOffered,
+# Scope.fix_settles_and_binds, Scope.stated_level_fix_rejected and
+# Scope.unbound_guard_rejected.
+control "the boundary fix is offered where a level stated the scope" internal/finding.go \
+    's/\tif t\.boundAt != boundAtDefault \{\n\t\treturn false\n/\tif false \&\& t.boundAt != boundAtDefault {\n\t\treturn false\n/' \
+    "${t_typefix[@]}"
+control "a type's fix is offered over a member's own shared" internal/finding.go \
+    's/return t\.kind != kindType \|\| !c\.unboundAtScopeSite\(opts, t, scope\.Shared\)/return t.kind != kindType || len(c.targets) >= 0/' \
+    "${t_typefix[@]}"
+control "a member's directive that decides nothing withholds the type's fix" internal/scopesite.go \
+    's/m\.boundAt == boundAtDecl && m\.decided && m\.scope == to/m.boundAt == boundAtDecl \&\& m.scope == to/' \
+    "${t_typefix[@]}"
+control "rules.unused: off withholds the type's fix" internal/scopesite.go \
+    's/\tif !opts\.Unused\.Reports\(\) \{\n\t\treturn false\n\t\}\n\treturn slices\.ContainsFunc\(c\.targets/\tif false \&\& !opts.Unused.Reports() {\n\t\treturn false\n\t}\n\treturn slices.ContainsFunc(c.targets/' \
+    "${t_typefix[@]}"
+# The member's own fix (subsumedByReport): Scope.Run.memberGate,
+# Scope.unsubsumed_rule_rejected and Scope.undeferred_partial_rule_rejected.
+control "a member is fixed beside its widened type" internal/report.go \
+    's/\tif widened\[t\.ownerObj\] \{/\tif false \&\& widened[t.ownerObj] {/' \
+    "${t_member[@]}"
+control "the partial pass fixes a member of a type the default left private" internal/report.go \
+    's/owner\.boundAt == boundAtDefault && c\.unseen\(pass\)\.all/owner.boundAt == boundAtDefault \&\& c.unseen(pass).all \&\& false/' \
+    "${t_member[@]}"
+# The narrowing (surplusNarrowedByTypeFix): Scope.Run.narrowable and
+# Scope.no_new_strict_surplus.
+control "loose surplus narrows a type's members" internal/surplus.go \
+    's/if !opts\.Surplus\.ReportsDeclarations\(\) \|\| opts\.Unexported != scope\.Private \{/if !opts.Surplus.Reports() || opts.Unexported != scope.Private {/' \
+    "${t_narrow[@]}"
+control "a pass that cannot read every file narrows" internal/surplus.go \
+    's/\tif s\.blind \{\n\t\treturn nil\n\t\}\n\tif c\.surplusMembers == nil \{/\tif false \&\& s.blind {\n\t\treturn nil\n\t}\n\tif c.surplusMembers == nil {/' \
+    "${t_narrow[@]}"
+control "an exported member is narrowed" internal/surplus.go \
+    's/return !isExported\(t\.obj\.Name\(\)\) && t\.boundAt == boundAtDefault &&/return t.boundAt == boundAtDefault \&\&/' \
+    "${t_narrow[@]}"
+control "an ignore of surplus does not excuse a member" internal/surplus.go \
+    's/!s\.reachesOutside\(c, t\) && !c\.ignoreWouldSilence\(t, rule\.Surplus\)/!s.reachesOutside(c, t) \&\& !c.ignoreWouldSilence(t, rule.Boundary)/' \
+    "${t_narrow[@]}"
+control "a member is narrowed beside an excused name on its line" internal/surplus.go \
+    's/if !slices\.ContainsFunc\(names, func\(t \*target\) bool \{ return !wide\(t\) \}\) \{/if wide(names[0]) {/' \
+    "${t_narrow[@]}"
+# What Main.lean prints of the scope tables.
+control --lean "the Lean table prints the scope under a private default" proof/Main.lean \
+    's/\("scope", toJson i\.scope\.name\),\n    \("boundAt"/("scope", toJson (i.withDefault .«private»).scope.name),\n    ("boundAt"/' \
+    "${t_scope[@]}"
+control --lean "the Lean table prints the full pass's narrowing for the partial pass" proof/Main.lean \
+    's/\("narrowed", toJson \(r\.narrowable p m\)\)/("narrowed", toJson (r.narrowable .full m))/' \
+    "${t_narrow[@]}"
+# The guards of the run, in the Lean port.
+control "the Lean port fixes a member beside its widened type" proof/Declscope/Scope.lean \
+    's/!\(widened \|\| p == \.«partial» && /!(p == .«partial» \&\& /' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port's partial pass fixes a member of a type it cannot see widened" proof/Declscope/Scope.lean \
+    's/!\(widened \|\| p == \.«partial» && r\.typeInput\.scope == \.«private» &&\n      r\.typeInput\.boundAt\.isNone\)/!widened/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port widens a type over a member's own shared" proof/Declscope/Scope.lean \
+    's/def Run\.typeFixOffered \(r : Run\) : Bool := \(r\.typeInput\)\.boundAt\.isNone && !r\.unbinds/def Run.typeFixOffered (r : Run) : Bool := (r.typeInput).boundAt.isNone/' \
     bash -c 'cd proof && lake build Declscope'
 
 echo

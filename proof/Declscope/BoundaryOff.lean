@@ -13,7 +13,7 @@ both switches.
 
 What the model leaves out:
 
-- Scope resolution. `scope` is the resolved scope. `knobs.fsl` is its subject.
+- Scope resolution. `scope` is the resolved scope. `Scope.lean` is its subject.
 - What makes a reference. `ref` says where the declaration is used from, which is
   `collection.crossings` in Go.
 - Which uses `computeSurplus` counts beyond a spelled name (`surplusReached`, linknames),

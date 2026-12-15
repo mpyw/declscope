@@ -1,6 +1,6 @@
 ---
 name: lean-proofs
-description: "Write or change the Lean proofs in declscope's proof/ directory, or port an FSL spec from spec/ to Lean. Read before adding a theorem, changing a definition that Main.lean exposes, changing a Go gate that a leanmodel test holds to the model (qualifyFindingFires, qualifyFindingApplies, boundaryFindingFires, checkSurplus), reviewing a PR that changes proof/, or answering whether the proofs are enough."
+description: "Write or change the Lean proofs in declscope's proof/ directory, or port an FSL spec from spec/ to Lean. Read before adding a theorem, changing a definition that Main.lean exposes, changing a Go gate that a leanmodel test holds to the model (qualifyFindingFires, qualifyFindingApplies, boundaryFindingFires, checkSurplus, bindAtScopeSite, boundaryFixOffered, subsumedByReport, surplusNarrowedByTypeFix), reviewing a PR that changes proof/, or answering whether the proofs are enough."
 ---
 
 # Proofs that carry weight
@@ -11,7 +11,7 @@ The proofs replace `spec/*.fsl`, one spec at a time ([#445](https://github.com/m
 
 ## Port the gate, and name the Go function
 
-Each verdict in the model is a port of one Go function, named in its doc comment: `Naming.Input.fires` is `qualifyFindingFires`, `Naming.Input.applies` is `qualifyFindingApplies`, `BoundaryOff.Input.boundaryFires` is `boundaryFindingFires`, and `BoundaryOff.Input.surplusFires` is `checkSurplus`. When the Go gate is spread over several call sites, extract it into one function first, so that the test can call the same function the analyzer calls. Don't change a ported definition to make a proof easier. Prove a lemma about it instead.
+Each verdict in the model is a port of one Go function, named in its doc comment: `Naming.Input.fires` is `qualifyFindingFires`, `Naming.Input.applies` is `qualifyFindingApplies`, `BoundaryOff.Input.boundaryFires` is `boundaryFindingFires`, `BoundaryOff.Input.surplusFires` is `checkSurplus`, `Scope.Input.scope` is `bindAtScopeSite`, `Scope.Run.typeFixOffered` is `boundaryFixOffered` on a type, `Scope.Run.memberGate` is `boundaryFixOffered` and `subsumedByReport` on a member, and `Scope.Run.narrowable` is `surplusNarrowedByTypeFix`. When the Go gate is spread over several call sites, extract it into one function first, so that the test can call the same function the analyzer calls. Don't change a ported definition to make a proof easier. Prove a lemma about it instead.
 
 ## Say what the model leaves out
 
@@ -40,4 +40,4 @@ When the spec rejected a rule, define the rule and prove, on one concrete input,
 
 ## What Lean can't reach
 
-Lean proves facts about the model. Whether the model matches the gates is settled by the `leanmodel` tests, on the inputs they write. Whether the gates' inputs are right (the namespace counts in `internal/collect.go`, the scope resolution, the crossings, what `computeSurplus` can see) is the subject of later steps of #445 and of the analyzer's own tests. When someone asks whether the proofs are enough, answer for each link, and say which one covers each claim.
+Lean proves facts about the model. Whether the model matches the gates is settled by the `leanmodel` tests, on the inputs they write. Whether the gates' inputs are right (the namespace counts in `internal/collect.go`, how the collector builds each declaration's chain of directives, the crossings, what `computeSurplus` can see) and how `report` composes the gates of one run are the subject of later steps of #445 and of the analyzer's own tests. When someone asks whether the proofs are enough, answer for each link, and say which one covers each claim.
