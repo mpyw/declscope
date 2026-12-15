@@ -1,17 +1,3 @@
-import Declscope.Naming
-import Declscope.BoundaryOff
-import Declscope.Scope
-import Declscope.Config
-import Declscope.Filter
-import Declscope.Unused
-import Declscope.Surplus
-import Declscope.UnusedIgnore
-import Declscope.RenameGuarded
-import Declscope.RenameReach
 import Declscope.RenameSelections
-import Declscope.RenameReserved
-import Declscope.Shrink
 import Declscope.ShrinkSettle
 import Declscope.ShrinkClaim
-import Declscope.ShrinkIgnore
-import Declscope.UnusedIgnoreUnseen

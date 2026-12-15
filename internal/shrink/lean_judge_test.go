@@ -1,17 +1,25 @@
 //go:build leanmodel
 
 // The test here holds the core's judgment of a package, settling and the
-// claims of the renames, over two runs, to the Lean model.
+// claims of the renames, over two runs, to the Lean model in proof/. It needs
+// DECLSCOPE_LEAN_MODEL set to the built declscopemodel binary
+// (cd proof && lake build). A missing binary fails the test: a differential
+// test that skips proves nothing.
 //
 //declscope:core
 
 package shrink_test
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +27,50 @@ import (
 	"github.com/mpyw/declscope/internal/rule"
 	"github.com/mpyw/declscope/internal/shrink"
 )
+
+// leanTable runs declscopemodel and decodes one row per line.
+func leanTable[R any](t *testing.T, table string) []R {
+	t.Helper()
+	bin := os.Getenv("DECLSCOPE_LEAN_MODEL")
+	if bin == "" {
+		t.Fatal("DECLSCOPE_LEAN_MODEL is not set: run `lake build` in proof/ and set it to proof/.lake/build/bin/declscopemodel")
+	}
+	out, err := exec.Command(bin, table).Output()
+	if err != nil {
+		t.Fatalf("declscopemodel %s: %v", table, err)
+	}
+	var rows []R
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		var r R
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			t.Fatalf("declscopemodel %s printed %q: %v", table, sc.Text(), err)
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// leanShrinkGoFile writes a file of package pkg that imports the paths given,
+// each under a blank name when it writes nothing of it.
+func leanShrinkGoFile(header, pkg string, imports map[string]bool, body []string) string {
+	src := header + "package " + pkg + "\n"
+	if len(imports) > 0 {
+		src += "\nimport (\n"
+		for _, path := range slices.Sorted(maps.Keys(imports)) {
+			if imports[path] {
+				src += "\t\"" + path + "\"\n"
+			} else {
+				src += "\t_ \"" + path + "\"\n"
+			}
+		}
+		src += ")\n"
+	}
+	if len(body) > 0 {
+		src += "\n" + strings.Join(body, "\n") + "\n"
+	}
+	return src
+}
 
 // leanJudgeNode is one declaration of a ShrinkClaim.table row.
 type leanJudgeNode struct {
