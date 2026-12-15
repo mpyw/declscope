@@ -24,14 +24,22 @@ for any number of declarations:
 | A second run keeps every loser never released | `second_run_keeps_losers`: its name is taken by a fix that stands, so the next run's rename guard withholds it |
 
 The second part puts `ShrinkSettle` in for settling, as Go does, and judges a whole package
-twice: once, and again with the first run's fixes applied. `second_run_agrees`: where every
-loser's name is taken, the second run reads every report as the first did, and fixes nothing.
-That is the claim "one run of `-fix` settles the package". A released loser that loses again
-stays withheld while its winner may be withheld later, and then the second run may fix it:
-the spec's known gap, outside the hypothesis.
+twice: once, and again with the first run's fixes applied. `second_run_agrees` proves the
+conditional two-run property: where every loser of the first run has its name taken by a standing
+fix, the second run fixes nothing further and reads every declaration as the first did (with each
+applied fix `.gone`). `second_run_keeps_losers` discharges that hypothesis for every loser never
+released; a released loser that loses again stays withheld while its winner may later be withheld,
+leaving that case outside the hypothesis (the known gap).
 
-`TestShrinkJudgeAgreesWithLean` writes each row of `table` as Go source, runs `shrink.Run`,
-applies the fixes, runs it again, and compares both runs with `Row.judge`.
+`TestShrinkJudgeAgreesWithLean` writes 600 fixed pseudo-random rows from `table` as Go source,
+runs `shrink.Run`, applies the fixes, runs it again, and compares both runs with `Row.judge`.
+
+Out of scope:
+- Clashes are modeled as equality of package-scope name classes (`Option Nat`), with `none` for
+  methods. Go's member renames (`internal/shrink/rename.go`) check non-transitive holder-set
+  intersections and record only winning claims; those non-transitive clashes are tested directly
+  in Go.
+- Ignore and baseline suppression in `internal/shrink/shrink.go` are outside this model.
 -/
 
 namespace Declscope.ShrinkClaim
@@ -110,11 +118,7 @@ def measure (s : State) : Nat :=
 
 variable {n J settleBy name}
 
-theorem standing_sub (hs : Settles settleBy) (s : State) :
-    (s.standing J settleBy).sub fun i => J i && !s.lost i :=
-  hs _
-
-theorem count_congr {F G : Fix} (h : ∀ i, i < n → F i = G i) :
+private theorem count_congr {F G : Fix} (h : ∀ i, i < n → F i = G i) :
     ShrinkSettle.count n F = ShrinkSettle.count n G := by
   unfold ShrinkSettle.count
   congr 1
@@ -122,14 +126,14 @@ theorem count_congr {F G : Fix} (h : ∀ i, i < n → F i = G i) :
   intro i hi
   rw [h i (List.mem_range.mp hi)]
 
-theorem lost_tab (L : List Bool) (f : Fix) (i : Nat) :
+private theorem lost_tab (L : List Bool) (f : Fix) (i : Nat) :
     State.lost ⟨tab n f, L⟩ i = (decide (i < n) && f i) := getAt_tab n f i
 
-theorem first_tab (L : List Bool) (f : Fix) (i : Nat) :
+private theorem first_tab (L : List Bool) (f : Fix) (i : Nat) :
     State.first ⟨L, tab n f⟩ i = (decide (i < n) && f i) := getAt_tab n f i
 
 /-- A round that loses: the losers join. -/
-theorem step_lose {s s' : State}
+private theorem step_lose {s s' : State}
     (hany : (List.range n).any (loses n name (s.standing J settleBy) s.first) = true)
     (e : step n J settleBy name s = some s') :
     s' = ⟨tab n fun i => s.lost i || loses n name (s.standing J settleBy) s.first i, s.firstL⟩ := by
@@ -138,7 +142,7 @@ theorem step_lose {s s' : State}
   exact (Option.some.inj e).symm
 
 /-- A round that releases `i`. -/
-theorem step_release {s s' : State}
+private theorem step_release {s s' : State}
     (hno : (List.range n).any (loses n name (s.standing J settleBy) s.first) = false)
     (e : step n J settleBy name s = some s') :
     ∃ i, i < n ∧ s.lost i = true ∧ s.first i = false ∧
@@ -154,7 +158,7 @@ theorem step_release {s s' : State}
       (Option.some.inj e).symm⟩
   · cases e
 
-theorem step_inv (hs : Settles settleBy) {s s' : State} (h : Inv n J s)
+private theorem step_inv (hs : Settles settleBy) {s s' : State} (h : Inv n J s)
     (e : step n J settleBy name s = some s') : Inv n J s' := by
   cases hany : (List.range n).any (loses n name (s.standing J settleBy) s.first)
   · obtain ⟨i, hi, -, -, -, rfl⟩ := step_release hany e
@@ -172,7 +176,7 @@ theorem step_inv (hs : Settles settleBy) {s s' : State} (h : Inv n J s)
       simp only [Bool.and_eq_true] at this
       exact this.1
 
-theorem count_insert_le (G : Fix) (i : Nat) :
+private theorem count_insert_le (G : Fix) (i : Nat) :
     ShrinkSettle.count n (fun j => G j || j == i) ≤ ShrinkSettle.count n G + 1 := by
   unfold ShrinkSettle.count
   have : ∀ l : List Nat, l.Nodup →
@@ -196,7 +200,7 @@ theorem count_insert_le (G : Fix) (i : Nat) :
         · simp [hg, hai]; omega
   exact this _ List.nodup_range
 
-theorem step_measure (hs : Settles settleBy) {s s' : State}
+private theorem step_measure (hs : Settles settleBy) {s s' : State}
     (e : step n J settleBy name s = some s') : measure n s' < measure n s := by
   cases hany : (List.range n).any (loses n name (s.standing J settleBy) s.first)
   · obtain ⟨i, hi, hl, hf, -, rfl⟩ := step_release hany e
@@ -241,7 +245,7 @@ theorem step_measure (hs : Settles settleBy) {s s' : State}
     simp only [measure, c1]
     omega
 
-theorem loop_inv (hs : Settles settleBy) :
+private theorem loop_inv (hs : Settles settleBy) :
     ∀ k s, Inv n J s → Inv n J (loop n J settleBy name k s)
   | 0, _, h => h
   | k + 1, s, h => by
@@ -250,7 +254,7 @@ theorem loop_inv (hs : Settles settleBy) :
     · rename_i s' e; exact loop_inv hs k s' (step_inv hs h e)
     · exact h
 
-theorem loop_ends (hs : Settles settleBy) :
+private theorem loop_ends (hs : Settles settleBy) :
     ∀ k s, Inv n J s → measure n s < k → step n J settleBy name (loop n J settleBy name k s) = none
   | 0, _, _, hm => absurd hm (by omega)
   | k + 1, s, h, hm => by
@@ -260,7 +264,7 @@ theorem loop_ends (hs : Settles settleBy) :
       exact loop_ends hs k s' (step_inv hs h e) (by have := step_measure hs e; omega)
     · assumption
 
-theorem init_inv : Inv n J State.init :=
+private theorem init_inv : Inv n J State.init :=
   ⟨fun _ h => by simp [State.init, State.lost, getAt] at h, fun _ h => by
     simp [State.init, State.first, getAt] at h⟩
 
@@ -273,12 +277,12 @@ theorem claims_end (hs : Settles settleBy) : step n J settleBy name (judge n J s
     unfold ShrinkSettle.count; exact Nat.le_trans (List.length_filter_le _ _) (by simp)
   simp only [measure]; omega
 
-theorem before_total (first : Fix) {i j : Nat} (h : i ≠ j) : before first i j ∨ before first j i := by
+private theorem before_total (first : Fix) {i j : Nat} (h : i ≠ j) : before first i j ∨ before first j i := by
   simp only [before]
   cases hi : first i <;> cases hj : first j <;> simp <;> omega
 
 /-- The end: no fix loses, and no loser is left to release. -/
-theorem step_none {s : State} (e : step n J settleBy name s = none) :
+private theorem step_none {s : State} (e : step n J settleBy name s = none) :
     (List.range n).any (loses n name (s.standing J settleBy) s.first) = false ∧
     (List.range n).find? (fun i => s.lost i && !s.first i &&
       free n name (s.standing J settleBy) i) = none := by
@@ -486,6 +490,256 @@ def Row.judge (r : Row) : List Status × List Status :=
   let R₂ := second r o₁.standing
   let o₂ := R₂.outcome r
   ((List.range r.length).map (first.status r o₁), (List.range r.length).map (R₂.status r o₂))
+
+private theorem run_J_within (R : Run) (r : Row) : Within r.length (R.J r) := by
+  intro i hi
+  simp only [Run.J, Row.judgedIn, Row.candidate, Bool.and_eq_true] at hi
+  have h1 := hi.1.1.1.1
+  cases hr : r[i]? with
+  | none => simp [hr] at h1
+  | some _ => exact (List.getElem?_eq_some_iff.mp hr).1
+
+/-- Where every loser of the first run has its name taken by a fix that stands,
+the second run fixes nothing further and reads every declaration as the first did,
+with each applied fix `.gone`. -/
+theorem second_run_agrees (r : Row)
+    (hL : ∀ i, (first.outcome r).state.lost i = true →
+      free r.length r.name (first.outcome r).standing i = false) :
+    let o₁ := first.outcome r
+    let R₂ := second r o₁.standing
+    let o₂ := R₂.outcome r
+    (∀ i, o₂.standing i = false) ∧
+    (∀ i, i < r.length →
+      R₂.status r o₂ i = if first.status r o₁ i == .fix then .gone else first.status r o₁ i) := by
+  intro o₁ R₂ o₂
+  let J₁ := first.J r
+  let L₁ := o₁.state.lost
+  let F₁ := o₁.standing
+  let S₁ : Fix := fun i => J₁ i && !L₁ i
+  let J₂ := R₂.J r
+  have hJ₁ : Within r.length J₁ := run_J_within first r
+  have hS₁ : Within r.length S₁ := fun i hi => hJ₁ i (Bool.and_eq_true_iff.mp hi).1
+  have hSet₁ : Settles (first.settleBy r) := fun S => ShrinkSettle.settleL_sub S
+  have hInv₁ : Inv r.length J₁ o₁.state :=
+    loop_inv hSet₁ (3 * r.length + 1) State.init init_inv
+  have hF₁eq : F₁ = settle r.length (takenOutWith r.pkg first.X) S₁ :=
+    ShrinkSettle.settleL_eq S₁ hS₁
+  have hF₁sub : F₁.sub S₁ := ShrinkSettle.settleL_sub S₁
+  have hF₁cl : Closed (takenOutWith r.pkg first.X) F₁ :=
+    hF₁eq ▸ ShrinkSettle.settle_closed S₁ hS₁
+  have hJ₂ : Within r.length J₂ := run_J_within R₂ r
+  have hJ₂sub : J₂.sub (fun i => S₁ i && !F₁ i) := by
+    intro i hi
+    have hin : i < r.length := hJ₂ i hi
+    simp only [J₂, R₂, second, Run.J, Row.judgedIn, Bool.and_eq_true, Bool.not_eq_true',
+      getAt_tab, hin, decide_true, Bool.true_and, Bool.not_eq_false'] at hi
+    have hJ₁i : J₁ i = true := by
+      simp [J₁, first, Run.J, Row.judgedIn, hi.1.1.1, hi.1.2]
+    have hL₁i : L₁ i = false := by
+      cases hl : L₁ i
+      · rfl
+      · have := hL i hl
+        rw [hi.2] at this
+        exact absurd this (by simp)
+    simp [S₁, F₁, hJ₁i, hL₁i, hi.1.1.2]
+  -- Any subset of J₂ settles to empty in the second run.
+  have hSettle₂_empty : ∀ S : Fix, S.sub J₂ → ∀ c, getAt (R₂.settleBy r S) c = false := by
+    intro S hSJ c
+    have hS : Within r.length S := fun i hi => hJ₂ i (hSJ i hi)
+    let G : Fix := getAt (R₂.settleBy r S)
+    have hGeq : G = settle r.length (takenOutWith r.pkg F₁) S :=
+      ShrinkSettle.settleL_eq S hS
+    have hGsub : G.sub S := ShrinkSettle.settleL_sub S
+    have hGcl : Closed (takenOutWith r.pkg F₁) G :=
+      hGeq ▸ ShrinkSettle.settle_closed S hS
+    have hUeq : first.X.union (F₁.union G) = F₁.union G := by
+      funext i; simp [first, Fix.union]
+    have hUcl : Closed (takenOutWith r.pkg first.X) (F₁.union G) := by
+      intro x hx
+      simp only [Fix.union, Bool.or_eq_true] at hx
+      rcases hx with hx | hx
+      · have h1 := hF₁cl x hx
+        cases ht : takenOutWith r.pkg first.X (F₁.union G) x
+        · rfl
+        · have := ShrinkSettle.takenOut_anti r.pkg first.X F₁ (F₁.union G)
+            (fun i hi => by simp [Fix.union, hi]) x ht
+          rw [h1] at this; exact absurd this (by simp)
+      · have := hGcl x hx
+        simpa [takenOutWith, hUeq] using this
+    have hUsub : (F₁.union G).sub S₁ := by
+      intro x hx
+      simp only [Fix.union, Bool.or_eq_true] at hx
+      rcases hx with hx | hx
+      · exact hF₁sub x hx
+      · exact (Bool.and_eq_true_iff.mp (hJ₂sub x (hSJ x (hGsub x hx)))).1
+    have hGreatest := ShrinkSettle.settle_greatest (n := r.length)
+      (ShrinkSettle.takenOut_anti r.pkg first.X) S₁ (F₁.union G) hUsub hUcl
+    cases hgc : G c
+    · exact hgc
+    · have hf1 : F₁ c = true := by
+        rw [hF₁eq]
+        exact hGreatest c (by simp [Fix.union, hgc])
+      have hnot := (Bool.and_eq_true_iff.mp (hJ₂sub c (hSJ c (hGsub c hgc)))).2
+      simp [hf1] at hnot
+  -- The second run stops on its first step from State.init.
+  have hStep₂ : step r.length J₂ (R₂.settleBy r) r.name State.init = none := by
+    have hfl : ∀ i, getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i) i = false :=
+      hSettle₂_empty _ (fun i hi => (Bool.and_eq_true_iff.mp hi).1)
+    have hno : (List.range r.length).any
+        (loses r.length r.name (getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i)) State.init.first) = false := by
+      rw [List.any_eq_false]
+      intro i _
+      simp [loses, hfl i]
+    have hfind : (List.range r.length).find? (fun i =>
+        State.init.lost i && !State.init.first i &&
+        free r.length r.name (getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i)) i) = none := by
+      rw [List.find?_eq_none]
+      intro i _
+      simp [State.init, State.lost, getAt]
+    simp only [step, hno, Bool.false_eq_true, ite_false, hfind]
+  have hState₂ : o₂.state = State.init := by
+    change loop r.length J₂ (R₂.settleBy r) r.name (3 * r.length + 1) State.init = State.init
+    simp [loop, hStep₂]
+  have hStand₂ : ∀ i, o₂.standing i = false := by
+    intro i
+    exact hSettle₂_empty _ (fun j hj => (Bool.and_eq_true_iff.mp hj).1) i
+  refine ⟨hStand₂, ?_⟩
+  -- Both runs compute the same `used`, because `R₂.X ∪ o₂.standing = F₁ = first.X ∪ o₁.standing`.
+  have hU₁₂ : R₂.X.union o₂.standing = first.X.union o₁.standing := by
+    funext i
+    simp [R₂, second, first, Fix.union, hStand₂ i]
+  have hUsedEq : ∀ i, R₂.used r o₂ i = first.used r o₁ i := by
+    intro i
+    simp only [Run.used, hU₁₂]
+  -- Any standing fix in run 1 is a candidate and not `used`, so its run-1 status is `.fix`.
+  have hFixNotUsed : ∀ i, F₁ i = true → r.candidate i = true ∧ first.used r o₁ i = false := by
+    intro i hfi
+    have hJ₁i : J₁ i = true := (Bool.and_eq_true_iff.mp (hF₁sub i hfi)).1
+    have hcand : r.candidate i = true := by
+      simp only [J₁, first, Run.J, Row.judgedIn, Bool.and_eq_true] at hJ₁i
+      exact hJ₁i.1.1.1
+    refine ⟨hcand, ?_⟩
+    have hin : i < r.length := hJ₁ i hJ₁i
+    have hlen : r.pkg.length = r.length := by simp [Row.pkg]
+    have hcl := hF₁cl i hfi
+    have hU : first.X.union F₁ = F₁ := by funext j; simp [first, Fix.union]
+    have hUo : first.X.union o₁.standing = F₁ := hU
+    simp only [takenOutWith, ShrinkSettle.takenOut, ShrinkSettle.takenOutL, getAt_tab, hlen, hin,
+      decide_true, Bool.true_and, hU] at hcl
+    cases hr : r[i]? with
+    | none =>
+      have := List.getElem?_eq_none_iff.mp hr
+      omega
+    | some nd =>
+      have hpkg : r.pkg[i]? = some nd.decl := by simp [Row.pkg, hr]
+      have hkind : r.pkg.kind i = some nd.decl.kind := by simp [ShrinkSettle.Pkg.kind, hpkg]
+      simp only [ShrinkSettle.takenOutBy, hpkg] at hcl
+      rw [← hlen] at hcl
+      simp only [Run.used, hUo, hkind, hr, Option.bind_some]
+      cases hk : nd.decl.kind with
+      | func => rfl
+      | method => rfl
+      | type =>
+        simp only [hk] at hcl
+        have hroot : ShrinkSettle.reach r.pkg F₁ r.pkg.root i = false := hcl
+        have hout : ShrinkSettle.reach r.pkg F₁ r.pkg.outsideRoot i = false := by
+          cases ho : ShrinkSettle.reach r.pkg F₁ r.pkg.outsideRoot i
+          · rfl
+          · have hsub : Fix.sub r.pkg.outsideRoot r.pkg.root := fun j hj => by
+              simp only [ShrinkSettle.Pkg.outsideRoot, Bool.and_eq_true] at hj
+              exact hj.1
+            have := ShrinkSettle.reach_mono_roots r.pkg F₁ hsub i ho
+            rw [hroot] at this; exact absurd this (by simp)
+        simp [ShrinkSettle.used, hout]
+      | value =>
+        cases hset : nd.decl.set with
+        | none => rfl
+        | some s =>
+          simp only [hk, hset, Bool.or_eq_false_iff] at hcl
+          exact hcl.1
+  -- Compare statuses for every `i < r.length`.
+  intro i hin
+  cases hfi : F₁ i with
+  | true =>
+    obtain ⟨hcand, hused⟩ := hFixNotUsed i hfi
+    have hF₁i : o₁.standing i = true := hfi
+    have hs1 : first.status r o₁ i = .fix := by
+      unfold Run.status
+      rw [show first.X i = false from rfl, hcand, hused, hF₁i]
+      rfl
+    have hs2 : R₂.status r o₂ i = .gone := by
+      unfold Run.status
+      rw [show R₂.X i = true from hF₁i]
+      rfl
+    simp [hs1, hs2]
+  | false =>
+    have hF₁i : o₁.standing i = false := hfi
+    have hnotfix : first.status r o₁ i ≠ .fix := by
+      unfold Run.status
+      rw [show first.X i = false from rfl, hF₁i]
+      simp only [Bool.false_eq_true, ite_false]
+      split
+      · simp
+      · split
+        · simp
+        · split
+          · split <;> simp
+          · simp
+    have hne : (first.status r o₁ i == .fix) = false := beq_false_of_ne hnotfix
+    simp only [hne, Bool.false_eq_true, ite_false]
+    have hLost₂ : o₂.state.lost i = false := by
+      rw [hState₂]; simp [State.init, State.lost, getAt]
+    have hFree₂ : free r.length r.name o₂.standing i = true := by
+      simp only [free, Bool.not_eq_true', List.any_eq_false]
+      intro j _
+      simp [hStand₂ j]
+    have hTaken₂ : R₂.taken i = !free r.length r.name F₁ i := by
+      simp [R₂, second, getAt_tab, hin, F₁]
+    have hJudged₂ : r.judgedIn F₁ i = J₁ i := by
+      simp [J₁, first, Run.J, Row.judgedIn, hfi]
+    have hTakenEq :
+        (L₁ i || (J₁ i && !free r.length r.name F₁ i)) =
+        (R₂.taken i && r.judgedIn F₁ i) := by
+      rw [hTaken₂, hJudged₂]
+      cases hl : L₁ i with
+      | false => simp [Bool.and_comm]
+      | true =>
+        have hJ₁i : J₁ i = true := hInv₁.1 i hl
+        have hfree : free r.length r.name F₁ i = false := hL i hl
+        simp [hJ₁i, hfree]
+    have hX₁ : first.X i = false := rfl
+    have hX₂ : R₂.X i = false := hF₁i
+    have hTaken₁ : first.taken i = false := rfl
+    unfold Run.status
+    rw [hX₁, hX₂, hUsedEq i, hF₁i, hStand₂ i, hLost₂, hFree₂, hTaken₁]
+    simp only [Bool.false_eq_true, ite_false, Bool.not_true, Bool.and_false, Bool.false_and,
+      Bool.false_or, Bool.or_false]
+    split
+    · rfl
+    · change (if (R₂.taken i && r.judgedIn F₁ i) = true then Status.taken
+          else if R₂.J r i = true then (if r.pkg.isType i = true then Status.kept else Status.sibling)
+          else Status.base) =
+        (if (L₁ i || (J₁ i && !free r.length r.name F₁ i)) = true then Status.taken
+          else if J₁ i = true then (if r.pkg.isType i = true then Status.kept else Status.sibling)
+          else Status.base)
+      rw [← hTakenEq]
+      split
+      · rfl
+      · rename_i hnotTaken
+        have hJ₂eq : R₂.J r i = J₁ i := by
+          change (r.judgedIn F₁ i && !R₂.taken i) = J₁ i
+          rw [hTaken₂, hJudged₂]
+          cases hj : J₁ i with
+          | false => simp
+          | true =>
+            have hfr : free r.length r.name F₁ i = true := by
+              cases hff : free r.length r.name F₁ i
+              · exfalso
+                apply hnotTaken
+                simp [hj, hff]
+              · rfl
+            simp [hfr]
+        rw [hJ₂eq]
 
 /-! ## The table the differential test reads
 

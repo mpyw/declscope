@@ -34,6 +34,14 @@ declarations, and `takenOut` is one:
 
 `TestShrinkJudgeAgreesWithLean` holds the Go code to `ShrinkClaim.judge`, which settles with
 this model.
+
+Out of scope:
+- Const sets are identified by their type's index (at most one const set per type); Go creates a
+  separate `*constSet` per `const` block (`internal/shrink/candidate.go`).
+- Go's `run.judge` takes fixes out in two passes (types, then const sets), whereas `settle`
+  removes all taken-out fixes per round; `settle_greatest` guarantees the fixed point does not
+  depend on removal order provided each step drops only taken-out fixes and terminates closed.
+- Ignore and baseline suppression in `internal/shrink/shrink.go` are outside this model.
 -/
 
 namespace Declscope.ShrinkSettle
@@ -90,20 +98,20 @@ def settle (J : Fix) : Fix := rounds T n J
 
 variable {n T}
 
-theorem round_sub (F : Fix) : (round T F).sub F := by
+private theorem round_sub (F : Fix) : (round T F).sub F := by
   intro i h
   simp only [round, roundBy, Bool.and_eq_true] at h
   exact h.1
 
-theorem rounds_succ (k : Nat) (F : Fix) : rounds T (k + 1) F = rounds T k (round T F) :=
+private theorem rounds_succ (k : Nat) (F : Fix) : rounds T (k + 1) F = rounds T k (round T F) :=
   rfl
 
-theorem rounds_sub (k : Nat) (F : Fix) : (rounds T k F).sub F := by
+private theorem rounds_sub (k : Nat) (F : Fix) : (rounds T k F).sub F := by
   induction k generalizing F with
   | zero => exact fun _ h => h
   | succ k ih => exact fun i h => round_sub F i (ih (round T F) i (rounds_succ k F ▸ h))
 
-theorem filter_le {F G : Fix} (h : F.sub G) (l : List Nat) :
+private theorem filter_le {F G : Fix} (h : F.sub G) (l : List Nat) :
     (l.filter fun i => F i).length ≤ (l.filter fun i => G i).length := by
   induction l with
   | nil => simp
@@ -113,7 +121,7 @@ theorem filter_le {F G : Fix} (h : F.sub G) (l : List Nat) :
     · simp [hf, h a hf, ih]
     · by_cases hg : G a = true <;> simp [hf, hg] <;> omega
 
-theorem filter_lt {F G : Fix} (h : F.sub G) {c : Nat} (hg : G c = true) (hf : F c = false) :
+private theorem filter_lt {F G : Fix} (h : F.sub G) {c : Nat} (hg : G c = true) (hf : F c = false) :
     ∀ l : List Nat, c ∈ l → (l.filter fun i => F i).length < (l.filter fun i => G i).length
   | [], hm => absurd hm (by simp)
   | a :: l, hm => by
@@ -135,7 +143,7 @@ theorem count_lt_of_sub {F G : Fix} (h : F.sub G) {c : Nat} (hc : c < n) (hg : G
     (hf : F c = false) : count n F < count n G :=
   filter_lt h hg hf _ (List.mem_range.mpr hc)
 
-theorem not_of_sub {U V : Fix} (h : U.sub V) {e : Nat} (hv : V e = false) : U e = false := by
+private theorem not_of_sub {U V : Fix} (h : U.sub V) {e : Nat} (hv : V e = false) : U e = false := by
   cases hu : U e
   · rfl
   · rw [h e hu] at hv; exact absurd hv (by simp)
@@ -143,17 +151,9 @@ theorem not_of_sub {U V : Fix} (h : U.sub V) {e : Nat} (hv : V e = false) : U e 
 /-- Whatever `J` holds beyond the first `n` declarations, no round keeps. A set within them. -/
 def Within (n : Nat) (F : Fix) : Prop := ∀ i, F i = true → i < n
 
-/-- A round that takes nothing out leaves a closed set. -/
-theorem closed_of_round_eq (F : Fix) (h : ∀ c, F c = true → round T F c = true) :
-    Closed T F := by
-  intro c hc
-  have := h c hc
-  simp only [round, roundBy, Bool.and_eq_true, Bool.not_eq_true'] at this
-  exact this.2
-
 /-- Each round either takes nothing out or takes at least one fix: after `k` rounds the set is
 closed, or it has lost `k` fixes. -/
-theorem rounds_progress (J : Fix) (hJ : Within n J) (k : Nat) :
+private theorem rounds_progress (J : Fix) (hJ : Within n J) (k : Nat) :
     Closed T (rounds T k J) ∨ count n (rounds T k J) + k ≤ count n J := by
   induction k generalizing J with
   | zero => right; simp [rounds]
@@ -309,14 +309,14 @@ def roundsL (n : Nat) (TL : Fix → List Bool) : Nat → List Bool → List Bool
 
 def settleL (n : Nat) (TL : Fix → List Bool) (J : Fix) : List Bool := roundsL n TL n (tab n J)
 
-theorem getAt_within {n : Nat} (L : List Bool) (h : L.length ≤ n) : Within n (getAt L) := by
+private theorem getAt_within {n : Nat} (L : List Bool) (h : L.length ≤ n) : Within n (getAt L) := by
   intro i hi
   simp only [getAt, List.getD_eq_getElem?_getD] at hi
   cases hl : L[i]? with
   | none => simp [hl] at hi
   | some _ => exact Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hl).1 h
 
-theorem roundsL_eq {n : Nat} {TL : Fix → List Bool} : ∀ (k : Nat) (L : List Bool),
+private theorem roundsL_eq {n : Nat} {TL : Fix → List Bool} : ∀ (k : Nat) (L : List Bool),
     Within n (getAt L) → getAt (roundsL n TL k L) = rounds (fun F => getAt (TL F)) k (getAt L)
   | 0, _, _ => rfl
   | k + 1, L, hL => by
@@ -438,7 +438,7 @@ def takenOut (P : Pkg) (U : Fix) : Fix := getAt (takenOutL P U)
 
 /-- The walk reaches more when fewer declarations keep their names... and no less when more
 do not. -/
-theorem walk_anti (P : Pkg) {U V R S S' : Fix} (hUV : U.sub V) (hS : S'.sub S) :
+private theorem walk_anti (P : Pkg) {U V R S S' : Fix} (hUV : U.sub V) (hS : S'.sub S) :
     Fix.sub (walk P V R S') (walk P U R S) := by
   intro b h
   simp only [walk, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, Bool.not_eq_true']
@@ -451,7 +451,7 @@ theorem walk_anti (P : Pkg) {U V R S S' : Fix} (hUV : U.sub V) (hS : S'.sub S) :
     · exact Or.inl hb
     · exact Or.inr (not_of_sub hUV hb)
 
-theorem reach_anti (P : Pkg) (R : Fix) {U V : Fix} (h : U.sub V) :
+private theorem reach_anti (P : Pkg) (R : Fix) {U V : Fix} (h : U.sub V) :
     (reach P V R).sub (reach P U R) := by
   unfold reach
   suffices ∀ k, Fix.sub (getAt (walkL P V R k)) (getAt (walkL P U R k)) from this _
@@ -462,6 +462,27 @@ theorem reach_anti (P : Pkg) (R : Fix) {U V : Fix} (h : U.sub V) :
     intro b hb
     simp only [walkL, getAt_tab, Bool.and_eq_true] at hb ⊢
     exact ⟨hb.1, walk_anti P h ih b hb.2⟩
+
+private theorem walk_mono_roots (P : Pkg) {U R R' S S' : Fix} (hR : R.sub R') (hS : S.sub S') :
+    Fix.sub (walk P U R S) (walk P U R' S') := by
+  intro b h
+  simp only [walk, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, Bool.not_eq_true'] at h ⊢
+  rcases h with (h | ⟨hr, hu⟩) | ⟨⟨a, ha, hs, he⟩, hb⟩
+  · exact Or.inl (Or.inl (hS b h))
+  · exact Or.inl (Or.inr ⟨hR b hr, hu⟩)
+  · exact Or.inr ⟨⟨a, ha, hS a hs, he⟩, hb⟩
+
+theorem reach_mono_roots (P : Pkg) (U : Fix) {R R' : Fix} (hR : R.sub R') :
+    (reach P U R).sub (reach P U R') := by
+  unfold reach
+  suffices ∀ k, Fix.sub (getAt (walkL P U R k)) (getAt (walkL P U R' k)) from this _
+  intro k
+  induction k with
+  | zero => exact fun _ h => h
+  | succ k ih =>
+    intro b hb
+    simp only [walkL, getAt_tab, Bool.and_eq_true] at hb ⊢
+    exact ⟨hb.1, walk_mono_roots P hR ih b hb.2⟩
 
 /-- `takenOut` with every fix, unexported or not, counted as not keeping its name. -/
 def takenOutWith (P : Pkg) (X : Fix) (F : Fix) : Fix := takenOut P (X.union F)
