@@ -6,7 +6,9 @@ The model as a program, for the differential tests in `internal/`. `declscopemod
 prints one JSON object per input of `Naming.Input.all`, with the inputs and the verdicts.
 `declscopemodel boundary` does the same for `BoundaryOff.Input.all`. `declscopemodel scope`,
 `typefix`, `narrow` and `member` print the tables of `Scope`. `values` and `vocabulary`
-print the tables of `Config`, and `filter` the table of `Filter`.
+print the tables of `Config`, and `filter` the table of `Filter`. `unused` and `removal` print
+the tables of `Unused`, `surplus` the table of `Surplus`, and `ignore` the table of
+`UnusedIgnore`.
 -/
 
 open Lean (Json toJson)
@@ -190,6 +192,76 @@ def filterRow (c : List Filter.Level) : Json :=
     ("cancelled", toJson (Filter.resolve c).cancelledAbove),
     ("nearestOnly", toJson ((Filter.nearestOnly c).map Int.ofNat |>.getD (-1)))]
 
+def verdictJson : Option Unused.Verdict → Json
+  | none => Json.null
+  | some (u, f) => Json.mkObj [("unused", toJson u), ("fix", toJson f)]
+
+def unusedRow (L : Unused.Layout) : Json :=
+  Json.mkObj [
+    ("unexportedDefault", toJson L.unexportedDefault.name),
+    ("unused", toJson L.unused.name),
+    ("surplus", toJson L.surplus),
+    ("file", toJson (Scope.dirName L.file)),
+    ("block", toJson (Scope.dirName L.block)),
+    ("typeOwn", toJson (Scope.dirName L.typeOwn)),
+    ("typeExported", toJson L.typeExported),
+    ("fields", Json.arr (L.fields.map fun f => Json.mkObj [
+      ("exported", toJson f.1),
+      ("own", toJson (Scope.dirName f.2)),
+      ("verdict", verdictJson (L.fieldVerdict f))]).toArray),
+    ("fileVerdict", verdictJson L.fileVerdict),
+    ("blockVerdict", verdictJson L.blockVerdict),
+    ("typeVerdict", verdictJson L.typeVerdict)]
+
+def removalRow (g : Unused.Guarded) : Json :=
+  Json.mkObj [
+    ("stated", toJson g.stated.name),
+    ("unexportedDefault", toJson g.unexportedDefault.name),
+    ("fieldExported", toJson g.fieldExported),
+    ("fieldReach", toJson g.fieldReach.name),
+    ("typeReach", toJson g.typeReach.name),
+    ("testFiles", toJson g.testFiles),
+    ("boundary", toJson g.boundary),
+    ("surplus", toJson g.surplus),
+    ("surplusIgnored", toJson g.surplusIgnored),
+    ("full", toJson (g.removal.offered .full)),
+    ("partial", toJson (g.removal.offered .«partial»))]
+
+def Declscope.UnusedIgnore.Names.name : UnusedIgnore.Names → String
+  | .otherRules => "otherRules"
+  | .unused => "unused"
+  | .bare => "bare"
+
+def ignoresJson (is : List UnusedIgnore.Ignore) (vs : List Bool) : Json :=
+  Json.arr ((is.zip vs).map fun (i, v) => Json.mkObj [
+    ("names", toJson i.names.name),
+    ("silenced", toJson i.silenced),
+    ("reported", toJson v)]).toArray
+
+def ignoreRow (F : UnusedIgnore.File) : Json :=
+  Json.mkObj [
+    ("fileLevel", ignoresJson F.fileLevel F.fileVerdicts),
+    ("groups", Json.arr ((F.groups.zip F.groupVerdicts).map fun (g, vs) =>
+      ignoresJson g vs).toArray)]
+
+def surplusRow (L : Surplus.Layout) : Json :=
+  Json.mkObj [
+    ("unexportedDefault", toJson L.unexportedDefault.name),
+    ("surplus", toJson L.surplus.name),
+    ("unused", toJson L.unused.name),
+    ("seesAll", toJson L.seesAll),
+    ("file", toJson (Scope.dirName L.file)),
+    ("block", toJson (Scope.dirName L.block)),
+    ("specs", Json.arr (L.specs.map fun x => Json.mkObj [
+      ("exported", toJson x.exported),
+      ("own", toJson (Scope.dirName x.own)),
+      ("reached", toJson x.reached),
+      ("ownLoose", toJson (L.looseOwn x)),
+      ("strict", toJson (L.strict x)),
+      ("fix", toJson (L.fix x))]).toArray),
+    ("fileLoose", toJson (L.looseAt .file L.file)),
+    ("blockLoose", toJson (L.looseAt .block L.block))]
+
 def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
   match args with
@@ -220,6 +292,19 @@ def main (args : List String) : IO UInt32 := do
   | ["filter"] =>
     for c in Filter.table do out.putStrLn (filterRow c).compress
     return 0
+  | ["unused"] =>
+    for L in Unused.Layout.all do out.putStrLn (unusedRow L).compress
+    return 0
+  | ["removal"] =>
+    for g in Unused.Guarded.all do out.putStrLn (removalRow g).compress
+    return 0
+  | ["ignore"] =>
+    for F in UnusedIgnore.File.all do out.putStrLn (ignoreRow F).compress
+    return 0
+  | ["surplus"] =>
+    for L in Surplus.Layout.all do out.putStrLn (surplusRow L).compress
+    return 0
   | _ =>
-    IO.eprintln "usage: declscopemodel naming|boundary|scope|typefix|narrow|member|values|vocabulary|filter"
+    IO.eprintln ("usage: declscopemodel naming|boundary|scope|typefix|narrow|member|values|" ++
+      "vocabulary|filter|unused|removal|ignore|surplus")
     return 2

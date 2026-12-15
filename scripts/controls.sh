@@ -113,6 +113,10 @@ t_member=(go test -tags leanmodel -count=1 -run TestMemberFixAgreesWithLean ./in
 t_values=(go test -tags leanmodel -count=1 -run TestValuesAgreeWithLean ./internal/config)
 t_vocabulary=(go test -tags leanmodel -count=1 -run TestVocabularyAgreesWithLean ./internal/config)
 t_filter=(go test -tags leanmodel -count=1 -run TestFilterAgreesWithLean ./internal/config)
+t_unused=(go test -tags leanmodel -count=1 -run TestUnusedAgreesWithLean ./internal)
+t_removal=(go test -tags leanmodel -count=1 -run TestRemovalAgreesWithLean ./internal)
+t_ignore=(go test -tags leanmodel -count=1 -run TestUnusedIgnoreAgreesWithLean ./internal)
+t_surplus=(go test -tags leanmodel -count=1 -run TestSurplusAgreesWithLean ./internal)
 
 # The namespace count (namespacesForFinding). A test declaration counts every
 # file, and a non-test one the non-test files alone: Naming.test_ignores_nonTestCount
@@ -325,6 +329,104 @@ control "the Lean port lets an empty vocabulary list clear the words" proof/Decl
     bash -c 'cd proof && lake build Declscope'
 control "the Lean port adds a group for an empty only" proof/Declscope/Filter.lean \
     's/\{ only := if l\.only\.isEmpty then o\.only else o\.only \+\+ \[l\.only\],/{ only := o.only ++ [l.only],/' \
+    bash -c 'cd proof && lake build Declscope'
+
+# The unused rule on a scope directive (judgeAtScopeSite, reportUnusedScopeSites):
+# Unused.Site.unused, and the deletion strict offers (scopesiteRemovals.decide):
+# Unused.Layout.offers, Unused.stuck_outer_rule_rejected and
+# Surplus.restated_outer_rule_rejected.
+control "strict judges only the declarations that take the directive" internal/scopesite.go \
+    's/\t\tif d\.Scope != outer \{/\t\tif first == nil \&\& d.Scope != outer {/' \
+    "${t_unused[@]}"
+control "strict reports no redundant directive" internal/scopesite.go \
+    's/unused := func\(s \*scopeSite\) bool \{ return !s\.bound \|\| strict && s\.redundant\(\) \}/unused := func(s *scopeSite) bool { return !s.bound }/' \
+    "${t_unused[@]}"
+control "the deletion ignores a reported outer directive it would hand a declaration" internal/scopesite.go \
+    's/\t\tif ok && r\.unused\(outer\) && !r\.fixable\(outer\) \{/\t\tif false \&\& ok \&\& r.unused(outer) \&\& !r.fixable(outer) {/' \
+    "${t_unused[@]}"
+control "the deletion hands a declaration to a shared directive surplus judges" internal/scopesite.go \
+    's/\tif surplusReads && s\.restatesOuter \{/\tif false \&\& surplusReads \&\& s.restatesOuter {/' \
+    "${t_unused[@]}"
+# The guards of the deletion that read uses: Unused.Removal.offered,
+# Unused.fix_moves_no_boundary_report and the rejected rules beside it.
+control "the deletion moves a boundary report" internal/scopesite.go \
+    's/\t\tif r\.opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && r\.crosses\(t\) \{/\t\tif false \&\& r.opts.Boundary.Reports() \&\& t.scope == scope.Private \&\& r.crosses(t) {/' \
+    "${t_removal[@]}"
+control "rules.boundary: off still withholds the deletion" internal/scopesite.go \
+    's/\t\tif r\.opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && r\.crosses\(t\) \{/\t\tif t.scope == scope.Private \&\& r.crosses(t) {/' \
+    "${t_removal[@]}"
+control "a name in a file the build excludes is not a crossing to the deletion" internal/scopesite.go \
+    's/\tif r\.c\.mayCrossUnseen\(r\.pass, t\) \{\n\t\treturn true\n\t\}\n//' \
+    "${t_removal[@]}"
+control "a pass that cannot read every file offers the deletion" internal/scopesite.go \
+    's/\tif r\.c\.unseen\(r\.pass\)\.all \{\n\t\treturn false/\tif false \&\& r.c.unseen(r.pass).all {\n\t\treturn false/' \
+    "${t_removal[@]}"
+control "the deletion hands a field to its widened type" internal/scopesite.go \
+    's/\t\tif t\.contained && r\.widened\[t\.ownerObj\] \{/\t\tif false \&\& t.contained \&\& r.widened[t.ownerObj] {/' \
+    "${t_removal[@]}"
+control "the deletion leaves an ignore of surplus answering nothing" internal/scopesite.go \
+    's/\t\tif surplusReads && r\.c\.ignoreWouldSilence\(t, rule\.Surplus\) \{/\t\tif false \&\& surplusReads \&\& r.c.ignoreWouldSilence(t, rule.Surplus) {/' \
+    "${t_removal[@]}"
+# The unused rule on an ignore (reportUnusedIgnores, silencedByFileIgnore):
+# UnusedIgnore.reported and the rejected rules beside it.
+control "a bare ignore answers its sibling" internal/ignore.go \
+    's/if ig\.Pos != s\.ig\.Pos && slices\.Contains\(ig\.Rules, rule\.Unused\) \{/if ig.Pos != s.ig.Pos \&\& ig.Covers(rule.Unused) {/' \
+    "${t_ignore[@]}"
+control "an ignore naming unused answers its own report" internal/ignore.go \
+    's/if ig\.Pos != s\.ig\.Pos && slices\.Contains\(ig\.Rules, rule\.Unused\) \{/if slices.Contains(ig.Rules, rule.Unused) {/' \
+    "${t_ignore[@]}"
+control "a file-level ignore answers its own report" internal/ignore.go \
+    's/\t\tif ig\.Pos != p\.Pos && ig\.Covers\(p\.Rule\) \{/\t\tif ig.Covers(p.Rule) {/' \
+    "${t_ignore[@]}"
+control "an ignore that answers another is still reported" internal/ignore.go \
+    's/\t\tif s\.used \|\| bySibling\[s\] \{/\t\tif bySibling[s] {/' \
+    "${t_ignore[@]}"
+# surplus (computeSurplus, computeSurplusDeclarations, surplusEnclosed):
+# Surplus.looseFires, Surplus.strictFires, Surplus.Layout.fix and the theorems
+# beside them.
+control "an exported declaration keeps no directive alive" internal/surplus.go \
+    's/return isExported\(t\.obj\.Name\(\)\) \|\| s\.reachesOutside\(c, t\) \}\) \{/return s.reachesOutside(c, t) }) {/' \
+    "${t_surplus[@]}"
+control "strict reports a declaration another namespace reaches" internal/surplus.go \
+    's/\t\t\t!s\.reachesOutside\(c, t\) && !t\.namedByToolchain\(pass\.Pkg\)/\t\t\t!t.namedByToolchain(pass.Pkg)/' \
+    "${t_surplus[@]}"
+control "strict reports under a directive loose reports" internal/surplus.go \
+    's/return surplusEnclosed\(opts, t\) && !s\.fired\[t\.boundBy\.ScopePos\] &&/return surplusEnclosed(opts, t) \&\&/' \
+    "${t_surplus[@]}"
+control "strict judges under the shared default" internal/surplus.go \
+    's/t\.scope != scope\.Shared \|\| opts\.Unexported != scope\.Private \{/t.scope != scope.Shared {/' \
+    "${t_surplus[@]}"
+control "a pass that cannot read every file judges surplus" internal/surplus.go \
+    's/\tif !c\.surplusSeesEveryFile\(pass\) \{/\tif false \&\& !c.surplusSeesEveryFile(pass) {/' \
+    "${t_surplus[@]}"
+control "the narrowing may leave the directive binding nothing" internal/surplus.go \
+    's/fixed := boundAfter\[pos\] \|\| !boundBefore\[pos\] && !reworded\[pos\]/fixed := true/' \
+    "${t_surplus[@]}"
+control "a narrowing that rewords the unused report is offered" internal/surplus.go \
+    's/fixed := boundAfter\[pos\] \|\| !boundBefore\[pos\] && !reworded\[pos\]/fixed := boundAfter[pos] || !boundBefore[pos]/' \
+    "${t_surplus[@]}"
+# What Main.lean prints of these tables.
+control --lean "the Lean table prints the report as the fix" proof/Main.lean \
+    's/\| some \(u, f\) => Json\.mkObj \[\("unused", toJson u\), \("fix", toJson f\)\]/| some (u, f) => Json.mkObj [("unused", toJson u), ("fix", toJson (u || f))]/' \
+    "${t_unused[@]}"
+control --lean "the Lean table prints the full pass's deletion for the partial pass" proof/Main.lean \
+    's/\("partial", toJson \(g\.removal\.offered \.«partial»\)\)/("partial", toJson (g.removal.offered .full))/' \
+    "${t_removal[@]}"
+control --lean "the Lean table prints no file-level ignore reported" proof/Main.lean \
+    's/\("fileLevel", ignoresJson F\.fileLevel F\.fileVerdicts\)/("fileLevel", ignoresJson F.fileLevel (F.fileLevel.map fun _ => false))/' \
+    "${t_ignore[@]}"
+control --lean "the Lean table prints the fix as the strict finding" proof/Main.lean \
+    's/\("strict", toJson \(L\.strict x\)\)/("strict", toJson (L.fix x))/' \
+    "${t_surplus[@]}"
+# The guards, in the Lean port.
+control "the Lean port's partial pass offers the deletion" proof/Declscope/Unused.lean \
+    's/r\.redundant && p == \.full && /r.redundant \&\& /' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port reports strict under a directive loose reports" proof/Declscope/Surplus.lean \
+    's/seesAll && enclosed && !x\.exported && !x\.reached && !looseFires seesAll group/seesAll \&\& enclosed \&\& !x.exported \&\& !x.reached/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port lets a bare ignore answer its sibling" proof/Declscope/UnusedIgnore.lean \
+    's/\| \.decl => i\.names == \.unused && a\.siblings\.any/| .decl => i.names.covers \&\& a.siblings.any/' \
     bash -c 'cd proof && lake build Declscope'
 
 echo
