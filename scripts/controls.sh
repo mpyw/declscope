@@ -121,6 +121,10 @@ t_rename_guarded=(go test -tags leanmodel -count=1 -run TestRenameGuardedAgreesW
 t_rename_reach=(go test -tags leanmodel -count=1 -run TestRenameReachAgreesWithLean ./internal)
 t_rename_selections=(go test -tags leanmodel -count=1 -run TestRenameSelectionsAgreesWithLean ./internal)
 t_rename_reserved=(go test -tags leanmodel -count=1 -run TestRenameReservedAgreesWithLean ./internal)
+t_ignore_unseen=(go test -tags leanmodel -count=1 -run TestIgnoreUnseenAgreesWithLean ./internal)
+t_shrink_ignore=(go test -tags leanmodel -count=1 -run TestShrinkIgnoreAgreesWithLean ./internal/shrink)
+t_shrink=(go test -tags leanmodel -count=1 -run TestShrinkAgreesWithLean ./internal/shrink)
+t_shrink_judge=(go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink)
 
 # The namespace count (namespacesForFinding). A test declaration counts every
 # file, and a non-test one the non-test files alone: Naming.test_ignores_nonTestCount
@@ -487,6 +491,125 @@ control --lean "the Lean table prints the method guard without the new name's in
 control --lean "the Lean table prints each first name as taken" proof/Main.lean \
     's/\("names", Json\.arr \(r\.names\.map fun w/("names", Json.arr ([r.first.1, r.first.2, .c].map fun w/' \
     "${t_rename_reserved[@]}"
+# An ignore beside a file the pass cannot read (ignoreMayCrossUnseen,
+# mayCrossUnseen, surplusBlindOnlyToExcluded): UnusedIgnoreUnseen.unused and
+# UnusedIgnoreUnseen.each_guard_needed. The owner's name is dropped with the
+# literal holders: Sets.Literal holds the struct itself, so either alone
+# changes no verdict.
+control "a left-out file that writes the declaration's name keeps no ignore" internal/subject.go \
+    's/\tif names\[t\.obj\.Name\(\)\] \{\n\t\treturn true\n\t\}\n//' \
+    "${t_ignore_unseen[@]}"
+control "a left-out file that writes a field's type name keeps no ignore" internal/subject.go \
+    's/\tif names\[t\.ownerObj\.Name\(\)\] \{\n\t\treturn true\n\t\}\n//; s/holders, _ := c\.typeSets\.Literal\(tn\.Type\(\)\)/var holders []types.Type/' \
+    "${t_ignore_unseen[@]}"
+control "a left-out file that writes a container of a field's struct keeps no ignore" internal/subject.go \
+    's/\t\t\tholders = append\(holders, elided\.\.\.\)/\t\t\t_ = elided/' \
+    "${t_ignore_unseen[@]}"
+control "a left-out file keeps no ignore of surplus" internal/surplus.go \
+    's/return len\(c\.unseen\(pass\)\.names\) > 0 && c\.surplusSeesAllButExcluded\(pass\)/return false/' \
+    "${t_ignore_unseen[@]}"
+control "a left-out file keeps an ignore of a rule judged on the declaration" internal/ignore.go \
+    's/\tif !s\.ig\.Covers\(rule\.Boundary\) \{\n\t\treturn false/\tif false \&\& !s.ig.Covers(rule.Boundary) {\n\t\treturn false/' \
+    "${t_ignore_unseen[@]}"
+# declscope shrink's ignore in every build configuration (judge, usedOutside,
+# neededWithoutConstrained, carrierRoots): ShrinkIgnore.unused,
+# ShrinkIgnore.reported and ShrinkIgnore.each_guard_needed.
+control "shrink keeps no ignore a left-out file may need" internal/shrink/shrink.go \
+    's/\t\t\tif r\.neededWithoutConstrained\(c\) \{/\t\t\tif false \&\& r.neededWithoutConstrained(c) {/' \
+    "${t_shrink_ignore[@]}"
+control "shrink keeps the ignore of a declaration other than a member" internal/shrink/shrink.go \
+    's/\tif !r\.usedImplicitly\(c\) \|\| r\.ev\.everywhere\[c\.key\] \{/\tif r.ev.everywhere[c.key] {/' \
+    "${t_shrink_ignore[@]}"
+control "shrink keeps an ignore beside a name every configuration reads" internal/shrink/shrink.go \
+    's/\tif !r\.usedImplicitly\(c\) \|\| r\.ev\.everywhere\[c\.key\] \{/\tif !r.usedImplicitly(c) {/' \
+    "${t_shrink_ignore[@]}"
+control "shrink keeps an ignore where no constrained file reaches the package" internal/shrink/shrink.go \
+    's/\t\tr\.constrainedNear\[path\] = near\n\t\}\n\treturn near\n/\t\tr.constrainedNear[path] = near\n\t}\n\treturn true\n/' \
+    "${t_shrink_ignore[@]}"
+control "shrink reads no pkg.Name in a left-out file" internal/shrink/shrink.go \
+    's/func\(\) bool \{ return !c\.kind\.member\(\) && r\.exclusionsOf\(c\.pkg\)\.qualifies\(c\) \},/func() bool { return false },/' \
+    "${t_shrink_ignore[@]}"
+control "shrink reads no carrier in a left-out file" internal/shrink/shrink.go \
+    's/ \|\| atScope && near\.writes\(p, obj\.Name\(\)\)/ || atScope \&\& false \&\& near.writes(p, obj.Name())/' \
+    "${t_shrink_ignore[@]}"
+# declscope shrink's verdict on one declaration (usedOutside, withheld, skip):
+# Shrink.Input.report and Shrink.Input.fix, and the rejected rules beside them.
+control "shrink reads no static interface satisfaction" internal/shrink/shrink.go \
+    's/func\(\) bool \{ return ev\.satisfied\[key\] \},/func() bool { return false },/' \
+    "${t_shrink[@]}"
+control "shrink reads no value an importable package hands out" internal/shrink/shrink.go \
+    's/func\(\) bool \{ return ev\.exposed\[key\] \},/func() bool { return false },/' \
+    "${t_shrink[@]}"
+control "shrink reads no escape into an interface" internal/shrink/shrink.go \
+    's/\t\tfunc\(\) bool \{ return ev\.escaped\[key\] \},\n\t\tfunc\(\) bool \{ return c\.kind == kindMethod && ev\.escaped\[keyOf\(r\.mod\.Fset, c\.owner\)\] \},/\t\tfunc() bool { return false },/' \
+    "${t_shrink[@]}"
+control "shrink fixes what a left-out file of another package may use" internal/shrink/shrink.go \
+    's/func\(\) bool \{ return r\.exclusionsOf\(c\.pkg\)\.mayUse\(c, r\.usedImplicitly\) \}/func() bool { return false }/' \
+    "${t_shrink[@]}"
+control "shrink fixes what a left-out file of its package names" internal/shrink/shrink.go \
+    's/func\(\) bool \{ return r\.exclusionsOf\(c\.pkg\)\.ownWrites\(c\.obj\.Name\(\)\) \}/func() bool { return false }/' \
+    "${t_shrink[@]}"
+control "shrink fixes what a generated file names" internal/shrink/shrink.go \
+    's/func\(\) bool \{ return r\.ev\.generated\[c\.key\] \}/func() bool { return false }/' \
+    "${t_shrink[@]}"
+control "shrink fixes what only external tests use" internal/shrink/shrink.go \
+    's/v\.f\.TestOnly, v\.base = true, "external tests use it"/v.f.TestOnly = true/' \
+    "${t_shrink[@]}"
+control "shrink judges package main" internal/shrink/shrink.go \
+    's/\tcase p\.Name == "main":\n\t\t\/\/ -buildmode=plugin looks exported symbols of main up by name\.\n\t\treturn "package main"\n//' \
+    "${t_shrink[@]}"
+control "shrink judges a package with non-Go files" internal/shrink/shrink.go \
+    's/case len\(p\.OtherFiles\) > 0 \|\| slices\.ContainsFunc/case slices.ContainsFunc/' \
+    "${t_shrink[@]}"
+control "shrink renames onto a name the package declares" internal/shrink/rename.go \
+    's/\t\tif !renamePackageFree\(variants, r\.ev\.sites\[c\.key\], newName\) \{/\t\tif false \&\& !renamePackageFree(variants, r.ev.sites[c.key], newName) {/' \
+    "${t_shrink[@]}"
+control "shrink renames onto a name the type declares" internal/shrink/rename.go \
+    's/\t\tif !renameMemberFree\(r\.mod, facts, c, held, newName\) \{/\t\tif false \&\& !renameMemberFree(r.mod, facts, c, held, newName) {/' \
+    "${t_shrink[@]}"
+# declscope shrink's judgment of a package over two runs (settle, typesCarried,
+# judgeSets, the claims): ShrinkClaim.Row.judge, ShrinkSettle's settle_closed and
+# sets_stay_whole, and ShrinkClaim's rejected rules.
+control "settling marks no type an API used outside carries" internal/shrink/shrink.go \
+    's/\t\t\tcase carried\[v\.c\.key\]:/\t\t\tcase false \&\& carried[v.c.key]:/' \
+    "${t_shrink_judge[@]}"
+control "settling keeps no type an export that keeps its name hands out" internal/shrink/shrink.go \
+    's/\t\t\tcase kept\[v\.c\.key\] && v\.fixable\(\):/\t\t\tcase false \&\& kept[v.c.key] \&\& v.fixable():/' \
+    "${t_shrink_judge[@]}"
+control "settling leaves a value of a used type fixed" internal/shrink/shrink.go \
+    's/\t\t\tcase byKey\[keyOf\(r\.mod\.Fset, v\.c\.set\.typ\)\]\.used:/\t\t\tcase false \&\& byKey[keyOf(r.mod.Fset, v.c.set.typ)].used:/' \
+    "${t_shrink_judge[@]}"
+control "settling splits a const set" internal/shrink/shrink.go \
+    's/\t\t\tcase held\[v\.c\.set\] && v\.fixable\(\):/\t\t\tcase false \&\& held[v.c.set] \&\& v.fixable():/' \
+    "${t_shrink_judge[@]}"
+control "settling follows a member the run unexports" internal/shrink/shrink.go \
+    's/follow := func\(o types\.Object\) bool \{ return !fixed\[keyOf\(fset, o\)\] \}/follow := func(o types.Object) bool { return true }/' \
+    "${t_shrink_judge[@]}"
+control "settling counts a fixed root as keeping its name" internal/shrink/shrink.go \
+    's/\t\tcase fixed\[keyOf\(fset, root\.obj\)\]:/\t\tcase false \&\& fixed[keyOf(fset, root.obj)]:/' \
+    "${t_shrink_judge[@]}"
+control "the claims never release a loser" internal/shrink/shrink.go \
+    's/\t\t\treturn v\.lost && !first\[v\] && claims\.free\(v\.plan\)/\t\t\treturn false \&\& v.lost \&\& !first[v] \&\& claims.free(v.plan)/' \
+    "${t_shrink_judge[@]}"
+control "a released loser claims in place" internal/shrink/shrink.go \
+    's/range slices\.Concat\(verdictsFirst\(vs, first, true\), verdictsFirst\(vs, first, false\)\)/range vs/' \
+    "${t_shrink_judge[@]}"
+control "a withheld fix whose name a fix takes reads as kept" internal/shrink/shrink.go \
+    's/\t\t\tif v\.f\.Withheld != "" && !claims\.free\(v\.plan\) \{/\t\t\tif false \&\& v.f.Withheld != "" \&\& !claims.free(v.plan) {/' \
+    "${t_shrink_judge[@]}"
+# What Main.lean prints of these tables.
+control --lean "the Lean table prints the unseen verdict without the container names" proof/Main.lean \
+    's/\("unused", toJson \(d\.unused \(UnusedIgnoreUnseen\.config b\)\)\)/("unused", toJson (d.unusedBy { container := false } (UnusedIgnoreUnseen.config b)))/' \
+    "${t_ignore_unseen[@]}"
+control --lean "the Lean table prints shrink's verdict without constrainedNear" proof/Main.lean \
+    's/\("unused", toJson \(d\.unused \(ShrinkIgnore\.config b\)\)\)/("unused", toJson (d.unusedBy { near := false } (ShrinkIgnore.config b)))/' \
+    "${t_shrink_ignore[@]}"
+control --lean "the Lean table prints shrink's fix without its blockers" proof/Main.lean \
+    's/\("fix", toJson i\.fix\)\]/("fix", toJson (i.uses.report == .unused \&\& i.doubt == .none))]/' \
+    "${t_shrink[@]}"
+control --lean "the Lean table prints the second run as the first" proof/Main.lean \
+    's/\("second", Json\.arr \(s₂\.map/("second", Json.arr (s₁.map/' \
+    "${t_shrink_judge[@]}"
 # The guards, in the Lean port.
 control "the Lean port's partial pass offers the deletion" proof/Declscope/Unused.lean \
     's/r\.redundant && p == \.full && /r.redundant \&\& /' \
@@ -509,7 +632,25 @@ control "the Lean port lets a method take a name an interface asks for" proof/De
 control "the Lean port checks no claimed name" proof/Declscope/RenameReserved.lean \
     's/  !orig\.contains n \&\& !\(reserved r\)\.contains n/  !orig.contains n/' \
     bash -c 'cd proof && lake build Declscope'
+control "the Lean port reads no type name of a left-out file" proof/Declscope/UnusedIgnoreUnseen.lean \
+    's/    isField \&\& \(g\.typeName \&\& f\.typeName\.writes \|\| g\.container \&\& f\.container\.writes\)/    isField \&\& (g.container \&\& f.container.writes)/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port's shrink reads no name in a left-out file" proof/Declscope/ShrinkIgnore.lean \
+    's/\(d\.kind == \.other \&\& d\.files\.any \(File\.readLeftOut g\)\)/(false \&\& d.files.any (File.readLeftOut g))/' \
+    bash -c 'cd proof && lake build Declscope'
 
+control "the Lean port fixes under a doubt" proof/Declscope/Shrink.lean \
+    's/i\.uses\.report == \.unused && i\.doubt == \.none && !i\.blockers\.any/i.uses.report == .unused \&\& !i.blockers.any/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port splits a const set" proof/Declscope/ShrinkSettle.lean \
+    's/\(P\.isType s && out s\) \|\|\n        \(List\.range P\.length\)\.any fun e =>\n          e != c && \(P\[e\]\?\.map \(·\.set == some s\)\)\.getD false && !U e/(P.isType s \&\& out s)/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port releases a loser twice" proof/Declscope/ShrinkClaim.lean \
+    's/fun i => s\.lost i && !s\.first i && free n name \(getAt FL\) i with/fun i => s.lost i \&\& free n name (getAt FL) i with/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port lets a fix keep a claimed name" proof/Declscope/ShrinkClaim.lean \
+    's/F i && \(List\.range n\)\.any fun j => F j && before first j i && clash name j i/F i \&\& (List.range n).any fun j => F j \&\& before first j i \&\& clash name j i \&\& first j/' \
+    bash -c 'cd proof && lake build Declscope'
 echo
 if [ "$ran" -eq 0 ]; then
     echo "no control ran in shard $shard" >&2

@@ -9,7 +9,10 @@ prints one JSON object per input of `Naming.Input.all`, with the inputs and the 
 print the tables of `Config`, and `filter` the table of `Filter`. `unused` and `removal` print
 the tables of `Unused`, `surplus` the table of `Surplus`, and `ignore` the table of
 `UnusedIgnore`. `rename-guarded`, `rename-reach`, `rename-selections` and `rename-reserved`
-print the tables of the four rename models.
+print the tables of the four rename models. `shrink` prints the table of `Shrink`, and
+`shrink-judge` the table of `ShrinkClaim`, each row judged twice. `shrink-ignore` prints the table of `ShrinkIgnore`,
+and `ignore-unseen` the table of `UnusedIgnoreUnseen`, each row with the verdict of every
+configuration of its two constrained files.
 -/
 
 open Lean (Json toJson)
@@ -333,6 +336,124 @@ def renameReservedRow (r : RenameReserved.Row) : Json :=
     ("second", Json.arr #[toJson (r.second.1.map (·.name)), toJson (r.second.2.map (·.name))]),
     ("names", Json.arr (r.names.map fun w => toJson w.name).toArray)]
 
+def Declscope.Shrink.Kind.name : Shrink.Kind → String
+  | .value => "value"
+  | .type => "type"
+  | .method => "method"
+  | .field => "field"
+
+def Declscope.Shrink.Placement.name : Shrink.Placement → String
+  | .internal => "internal"
+  | .notInternal => "notInternal"
+  | .mainPackage => "mainPackage"
+  | .nonGoFiles => "nonGoFiles"
+  | .unreadModule => "unreadModule"
+  | .loadError => "loadError"
+
+def Declscope.Shrink.Outside.name : Shrink.Outside → String
+  | .none => "none"
+  | .spelled => "spelled"
+  | .externalTestOnly => "externalTestOnly"
+  | .excludedQualified => "excludedQualified"
+
+def Declscope.Shrink.Doubt.name : Shrink.Doubt → String
+  | .none => "none"
+  | .excludedName => "excludedName"
+  | .guessed => "guessed"
+  | .nestedBuild => "nestedBuild"
+
+def Declscope.Shrink.Report.name : Shrink.Report → String
+  | .silent => "silent"
+  | .unused => "unused"
+  | .testOnly => "testOnly"
+
+def shrinkRow (i : Shrink.Input) : Json :=
+  Json.mkObj [
+    ("kind", toJson i.uses.kind.name),
+    ("placement", toJson i.uses.placement.name),
+    ("outside", toJson i.uses.outside.name),
+    ("exposed", toJson i.uses.exposed),
+    ("satisfied", toJson i.uses.satisfied),
+    ("escapes", toJson i.uses.escapes),
+    ("doubt", toJson i.doubt.name),
+    ("excludedFile", toJson i.blockers.excludedFile),
+    ("generatedRef", toJson i.blockers.generatedRef),
+    ("renameUnsafe", toJson i.blockers.renameUnsafe),
+    ("keptByAnExport", toJson i.blockers.keptByAnExport),
+    ("report", toJson i.uses.report.name),
+    ("fix", toJson i.fix)]
+
+def Declscope.ShrinkSettle.Kind.name : ShrinkSettle.Kind → String
+  | .func => "func"
+  | .type => "type"
+  | .method => "method"
+  | .value => "value"
+
+def Declscope.ShrinkClaim.Status.name : ShrinkClaim.Status → String
+  | .gone => "gone"
+  | .silent => "silent"
+  | .fix => "fix"
+  | .base => "base"
+  | .kept => "kept"
+  | .sibling => "sibling"
+  | .taken => "taken"
+
+def shrinkJudgeRow (r : ShrinkClaim.Row) : Json :=
+  let (s₁, s₂) := r.judge
+  Json.mkObj [
+    ("nodes", Json.arr (r.map fun n => Json.mkObj [
+      ("kind", toJson n.decl.kind.name),
+      ("outside", toJson n.decl.outside),
+      ("judged", toJson n.judged),
+      ("edges", toJson n.decl.edges),
+      ("set", toJson n.decl.set),
+      ("name", toJson n.name)]).toArray),
+    ("first", Json.arr (s₁.map fun s => toJson s.name).toArray),
+    ("second", Json.arr (s₂.map fun s => toJson s.name).toArray)]
+
+def Declscope.ShrinkIgnore.Kind.name : ShrinkIgnore.Kind → String
+  | .member => "member"
+  | .other => "other"
+
+def shrinkIgnoreRow (d : ShrinkIgnore.Decl) : Json :=
+  Json.mkObj [
+    ("kind", toJson d.kind.name),
+    ("namedFree", toJson d.namedFree),
+    ("unnamedFree", toJson d.unnamedFree),
+    ("files", Json.arr (d.files.map fun f => Json.mkObj [
+      ("named", toJson f.named),
+      ("unnamed", toJson f.unnamed),
+      ("extTest", toJson f.extTest),
+      ("near", toJson f.near)]).toArray),
+    ("runs", Json.arr (ShrinkIgnore.configs.map fun b => Json.mkObj [
+      ("builds", Json.arr #[toJson b.1, toJson b.2]),
+      ("reported", toJson (d.reported (ShrinkIgnore.config b))),
+      ("unused", toJson (d.unused (ShrinkIgnore.config b)))]).toArray)]
+
+def Declscope.UnusedIgnoreUnseen.Rule.name : UnusedIgnoreUnseen.Rule → String
+  | .boundary => "boundary"
+  | .surplus => "surplus"
+  | .other => "other"
+
+def Declscope.UnusedIgnoreUnseen.Use.name : UnusedIgnoreUnseen.Use → String
+  | .none => "none"
+  | .written => "written"
+  | .crosses => "crosses"
+
+def ignoreUnseenRow (d : UnusedIgnoreUnseen.Decl) : Json :=
+  Json.mkObj [
+    ("rule", toJson d.rule.name),
+    ("isField", toJson d.isField),
+    ("seenCrossing", toJson d.seenCrossing),
+    ("otherFires", toJson d.otherFires),
+    ("files", Json.arr (d.files.map fun f => Json.mkObj [
+      ("name", toJson f.name.name),
+      ("typeName", toJson f.typeName.name),
+      ("container", toJson f.container.name)]).toArray),
+    ("runs", Json.arr (UnusedIgnoreUnseen.configs.map fun b => Json.mkObj [
+      ("reads", Json.arr #[toJson b.1, toJson b.2]),
+      ("unused", toJson (d.unused (UnusedIgnoreUnseen.config b)))]).toArray)]
+
 def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
   match args with
@@ -387,8 +508,20 @@ def main (args : List String) : IO UInt32 := do
   | ["rename-reserved"] =>
     for r in RenameReserved.Row.all do out.putStrLn (renameReservedRow r).compress
     return 0
+  | ["shrink"] =>
+    for i in Shrink.Input.table do out.putStrLn (shrinkRow i).compress
+    return 0
+  | ["shrink-judge"] =>
+    for r in ShrinkClaim.table do out.putStrLn (shrinkJudgeRow r).compress
+    return 0
+  | ["shrink-ignore"] =>
+    for d in ShrinkIgnore.table do out.putStrLn (shrinkIgnoreRow d).compress
+    return 0
+  | ["ignore-unseen"] =>
+    for d in UnusedIgnoreUnseen.table do out.putStrLn (ignoreUnseenRow d).compress
+    return 0
   | _ =>
     IO.eprintln ("usage: declscopemodel naming|boundary|scope|typefix|narrow|member|values|" ++
       "vocabulary|filter|unused|removal|ignore|surplus|rename-guarded|rename-reach|" ++
-      "rename-selections|rename-reserved")
+      "rename-selections|rename-reserved|shrink|shrink-judge|shrink-ignore|ignore-unseen")
     return 2
