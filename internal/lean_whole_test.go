@@ -495,24 +495,8 @@ next:
 	return out, applied, dropped, nil
 }
 
-// wholeKnownSecondPass reports whether the second run offers the deletion of
-// an exported field's //declscope:shared that the first run withheld because
-// a boundary fix widened the field's type (#456). The deletion keeps the
-// field's scope, but Unused.Removal.offered withholds it under any widened
-// type, though owner_widened_rule_rejected needs the guard for private only.
-func wholeKnownSecondPass(d wholeDiag) bool {
-	return d.category == string(rule.Unused) && len(d.edits) > 0 &&
-		strings.HasPrefix(d.message, "unused //declscope:shared on ") &&
-		strings.HasSuffix(d.message, ": it already has shared scope")
-}
-
-// wholeKnownSecondPassCeiling is how many second-run deletions #456 accounts
-// for in the generated packages. More means another bug of the same shape.
-const wholeKnownSecondPassCeiling = 1
-
 func TestWholeFixSettles(t *testing.T) {
 	tally := wholeTally{}
-	known := 0
 	for seed := range uint64(wholePackages) {
 		p := wholeGenerate(seed)
 		files := p.render()
@@ -569,10 +553,6 @@ func TestWholeFixSettles(t *testing.T) {
 		// for the narrowing, Unused.fix_keeps_every_scope for the deletion and
 		// Naming.rename_settles for the rename.
 		for _, d := range rerun {
-			if wholeKnownSecondPass(d) {
-				known++
-				continue
-			}
 			if len(d.edits) > 0 {
 				t.Errorf("package %d: the second run still offers a fix at %s:%d %s: %s\nbefore:\n%s\nafter:\n%s",
 					seed, d.file, d.line, d.category, d.message, wholeDump(files), wholeDump(after))
@@ -609,10 +589,6 @@ func TestWholeFixSettles(t *testing.T) {
 			}
 		}
 	}
-	if known > wholeKnownSecondPassCeiling {
-		t.Errorf("the second run offers %d deletions #456 would explain, above the ceiling of %d", known, wholeKnownSecondPassCeiling)
-	}
-	t.Logf("second-run deletions #456 explains: %d", known)
 	tally.floor(t, map[string]int{
 		"packages -fix changes":   150,
 		"fixes applied, boundary": 150,

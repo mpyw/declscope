@@ -423,8 +423,10 @@ func (c *collection) unboundAtScopeSite(opts Options, typ *target, to scope.Scop
 //   - A declaration taking its scope from the directive is used from another
 //     namespace. The boundary message names the level that decided, and that
 //     level moves.
-//   - It is a field whose type a boundary fix in this run widens. The field
-//     would take the type's new directive instead of the level beyond this one.
+//   - It is a field whose type a boundary fix in this run widens, and the
+//     directive is //declscope:private. The field would take the type's new
+//     //declscope:shared instead of the level beyond this one. A
+//     //declscope:shared keeps its scope either way.
 //   - The directive is //declscope:shared and surplus reads it: a declaration
 //     would join an enclosing directive's dependents, or an ignore answering
 //     the surplus rule covers it and could be left answering nothing.
@@ -503,7 +505,7 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 		if r.opts.Boundary.Reports() && t.scope == scope.Private && r.crosses(t) {
 			return false
 		}
-		if t.contained && r.widened[t.ownerObj] {
+		if t.contained && r.widened[t.ownerObj] && s.dir.Scope == scope.Private {
 			return false
 		}
 		if surplusReads && r.c.ignoreWouldSilence(t, rule.Surplus) {

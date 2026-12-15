@@ -167,6 +167,7 @@ import Declscope
 #print axioms Declscope.Unused.shadowing_never_makes_it_used
 #print axioms Declscope.Unused.stuck_outer_rule_rejected
 #print axioms Declscope.Unused.unguarded_crossing_rule_rejected
+#print axioms Declscope.Unused.widened_owner_keeps_scope
 #print axioms Declscope.UnusedIgnore.another_ignore_never_reports_one
 #print axioms Declscope.UnusedIgnore.bare_answer_rule_rejected
 #print axioms Declscope.UnusedIgnore.never_exempts_itself

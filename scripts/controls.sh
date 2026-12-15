@@ -373,7 +373,10 @@ control "a pass that cannot read every file offers the deletion" internal/scopes
     's/\tif r\.c\.unseen\(r\.pass\)\.all \{\n\t\treturn false/\tif false \&\& r.c.unseen(r.pass).all {\n\t\treturn false/' \
     "${t_removal[@]}"
 control "the deletion hands a field to its widened type" internal/scopesite.go \
-    's/\t\tif t\.contained && r\.widened\[t\.ownerObj\] \{/\t\tif false \&\& t.contained \&\& r.widened[t.ownerObj] {/' \
+    's/\t\tif t\.contained && r\.widened\[t\.ownerObj\] && s\.dir\.Scope == scope\.Private \{/\t\tif false \&\& t.contained \&\& r.widened[t.ownerObj] \&\& s.dir.Scope == scope.Private {/' \
+    "${t_removal[@]}"
+control "a widened type withholds the deletion of a field's //declscope:shared" internal/scopesite.go \
+    's/\t\tif t\.contained && r\.widened\[t\.ownerObj\] && s\.dir\.Scope == scope\.Private \{/\t\tif t.contained \&\& r.widened[t.ownerObj] {/' \
     "${t_removal[@]}"
 control "the deletion leaves an ignore of surplus answering nothing" internal/scopesite.go \
     's/\t\tif surplusReads && r\.c\.ignoreWouldSilence\(t, rule\.Surplus\) \{/\t\tif false \&\& surplusReads \&\& r.c.ignoreWouldSilence(t, rule.Surplus) {/' \
