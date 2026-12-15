@@ -10,3 +10,8 @@ import Declscope.RenameGuarded
 import Declscope.RenameReach
 import Declscope.RenameSelections
 import Declscope.RenameReserved
+import Declscope.Shrink
+import Declscope.ShrinkSettle
+import Declscope.ShrinkClaim
+import Declscope.ShrinkIgnore
+import Declscope.UnusedIgnoreUnseen

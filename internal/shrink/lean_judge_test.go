@@ -1,0 +1,338 @@
+//go:build leanmodel
+
+// The test here holds the core's judgment of a package, settling and the
+// claims of the renames, over two runs, to the Lean model.
+//
+//declscope:core
+
+package shrink_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mpyw/declscope/internal/namespace"
+	"github.com/mpyw/declscope/internal/rule"
+	"github.com/mpyw/declscope/internal/shrink"
+)
+
+// leanJudgeNode is one declaration of a ShrinkClaim.table row.
+type leanJudgeNode struct {
+	Kind    string `json:"kind"`
+	Outside bool   `json:"outside"`
+	Judged  bool   `json:"judged"`
+	Edges   []int  `json:"edges"`
+	Set     *int   `json:"set"`
+	Name    *int   `json:"name"`
+}
+
+// leanJudgeRow is one row of ShrinkClaim.table, with what each run says of
+// each declaration.
+type leanJudgeRow struct {
+	Nodes  []leanJudgeNode `json:"nodes"`
+	First  []string        `json:"first"`
+	Second []string        `json:"second"`
+}
+
+const leanJudgeRows = 600
+
+// leanJudgeRowsPerPkg is how many rows share a package. The rows of one
+// package share no name and no type, so each settles and claims as it would
+// alone, and fewer packages load faster.
+const leanJudgeRowsPerPkg = 30
+
+// leanJudgeClasses are the spellings of each class of names: the three of a
+// class lower to one name.
+var leanJudgeClasses = [6][3]string{
+	{"Ids", "IDs", "IDS"},
+	{"Urls", "URLs", "URLS"},
+	{"Ips", "IPs", "IPS"},
+	{"Uids", "UIDs", "UIDS"},
+	{"Cpus", "CPUs", "CPUS"},
+	{"Apis", "APIs", "APIS"},
+}
+
+// leanJudgePkg is one row as Go: declarations in an internal package, with
+// what another package writes to use them, and the example functions of the
+// package's own tests.
+type leanJudgePkg struct {
+	name, path string
+	// names is each declaration's name, in the row's order.
+	names    []string
+	src      string
+	uses     []string
+	examples []string
+}
+
+// leanJudgePkgOf names the package that holds row i.
+func leanJudgePkgOf(i int) string { return fmt.Sprintf("p%d", i/leanJudgeRowsPerPkg) }
+
+// leanJudgeRowPkg writes row i, each name ending in i. A type is a struct, or an int when a const
+// set has it. A func returns the types it hands out, and a method too, on its
+// type's receiver. The const set is one block of iota values. Another
+// package uses a declaration by writing it, an example function names one
+// withheld at package scope, and an unexported twin method withholds a
+// method.
+func leanJudgeRowPkg(t *testing.T, i int, r leanJudgeRow) *leanJudgePkg {
+	t.Helper()
+	p := &leanJudgePkg{name: leanJudgePkgOf(i)}
+	// The class of each name lowers to one name, and no other.
+	lowered := map[string]int{}
+	defer func() {
+		for k, n := range r.Nodes {
+			if n.Name == nil {
+				continue
+			}
+			low, ok := namespace.Unexported(p.names[k])
+			if !ok {
+				t.Fatalf("row %d: %s has no unexported spelling", i, p.names[k])
+			}
+			if c, seen := lowered[low]; seen && c != *n.Name {
+				t.Fatalf("row %d: %s lowers to %s, as a name of class %d does", i, p.names[k], low, c)
+			}
+			lowered[low] = *n.Name
+		}
+		classes := map[int]string{}
+		for low, c := range lowered {
+			if other, seen := classes[c]; seen {
+				t.Fatalf("row %d: class %d lowers to %s and %s", i, c, other, low)
+			}
+			classes[c] = low
+		}
+	}()
+	p.path = "example.com/m/internal/" + p.name
+	spelled := map[int]int{}
+	owner := map[int]int{}
+	for k, n := range r.Nodes {
+		switch {
+		case n.Kind == "method":
+			p.names = append(p.names, fmt.Sprintf("Meth%dx%d", i, k))
+		case n.Name == nil:
+			t.Fatalf("row %d: declaration %d at package scope has no name class", i, k)
+		default:
+			c := *n.Name
+			if spelled[c] == 3 {
+				t.Fatalf("row %d: more than three names of class %d", i, c)
+			}
+			p.names = append(p.names, fmt.Sprintf("%s%d", leanJudgeClasses[c][spelled[c]], i))
+			spelled[c]++
+		}
+		if n.Kind == "type" {
+			for _, m := range n.Edges {
+				owner[m] = k
+			}
+		}
+	}
+	setType := map[int]bool{}
+	for _, n := range r.Nodes {
+		if n.Set != nil {
+			setType[*n.Set] = true
+		}
+	}
+	results := func(edges []int) string {
+		var ts []string
+		for _, e := range edges {
+			ts = append(ts, p.names[e])
+		}
+		switch len(ts) {
+		case 0:
+			return "{}"
+		case 1:
+			return ts[0] + " { panic(0) }"
+		}
+		return "(" + strings.Join(ts, ", ") + ") { panic(0) }"
+	}
+	var lines []string
+	var values []int
+	for k, n := range r.Nodes {
+		name := p.names[k]
+		switch n.Kind {
+		case "type":
+			if setType[k] {
+				lines = append(lines, "type "+name+" int", "")
+			} else {
+				lines = append(lines, "type "+name+" struct{}", "")
+			}
+		case "func":
+			lines = append(lines, "func "+name+"() "+results(n.Edges), "")
+		case "method":
+			o, ok := owner[k]
+			if !ok {
+				t.Fatalf("row %d: method %d has no type", i, k)
+			}
+			lines = append(lines, "func ("+p.names[o]+") "+name+"() "+results(n.Edges), "")
+			if !n.Judged {
+				lines = append(lines, "func ("+p.names[o]+") "+strings.ToLower(name[:1])+name[1:]+"() {}", "")
+			}
+		case "value":
+			values = append(values, k)
+		default:
+			t.Fatalf("row %d: unknown kind %q", i, n.Kind)
+		}
+		if n.Outside {
+			if n.Kind == "type" {
+				p.uses = append(p.uses, fmt.Sprintf("var _ %s.%s", p.name, name))
+			} else {
+				p.uses = append(p.uses, fmt.Sprintf("var _ = %s.%s", p.name, name))
+			}
+		}
+		if !n.Judged && !n.Outside && n.Kind != "method" {
+			p.examples = append(p.examples, "func Example"+name+"() {}")
+		}
+	}
+	if len(values) > 0 {
+		lines = append(lines, "const (")
+		for j, k := range values {
+			if j == 0 {
+				lines = append(lines, "\t"+p.names[k]+" "+p.names[*r.Nodes[k].Set]+" = iota")
+			} else {
+				lines = append(lines, "\t"+p.names[k])
+			}
+		}
+		lines = append(lines, ")", "")
+	}
+	p.src = strings.Join(lines, "\n") + "\n"
+	return p
+}
+
+// leanJudgeStatus reads what one run says of a declaration from its
+// finding: a fix, a withheld fix by why, or no report.
+func leanJudgeStatus(f *shrink.Finding) string {
+	switch {
+	case f == nil:
+		return "silent"
+	case len(f.Fix) > 0:
+		return "fix"
+	case f.Withheld == "an exported declaration that keeps its name hands it out":
+		return "kept"
+	case f.Withheld == "another value of its const block keeps its name":
+		return "sibling"
+	case f.Withheld == "the unexported name is taken or would be captured":
+		return "taken"
+	}
+	return "base"
+}
+
+// TestShrinkJudgeAgreesWithLean holds declscope shrink's judgment of a
+// package (judge, settle, carrierRoots, typesCarried, judgeSets, renamePlan
+// and the claims) to ShrinkClaim.Row.judge, on every row of
+// ShrinkClaim.table: the first run, and the second, after shrink.Apply
+// writes the first run's fixes. One module holds every row, thirty to an
+// internal package, and user/user.go, which uses what the rows mark used by
+// another package.
+func TestShrinkJudgeAgreesWithLean(t *testing.T) {
+	rows := leanTable[leanJudgeRow](t, "shrink-judge")
+	if len(rows) != leanJudgeRows {
+		t.Fatalf("the Lean model gave %d rows, want %d", len(rows), leanJudgeRows)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, src string) {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/m\n\ngo 1.25\n")
+	pkgs := make([]*leanJudgePkg, len(rows))
+	userImports, userBody := map[string]bool{}, []string(nil)
+	srcs, examples := map[string][]string{}, map[string][]string{}
+	for i, r := range rows {
+		if len(r.First) != len(r.Nodes) || len(r.Second) != len(r.Nodes) {
+			t.Fatalf("row %d: want a status of each declaration in each run", i)
+		}
+		// The two runs agree: the second reads as the first, with each fix gone.
+		for k, first := range r.First {
+			if want := map[bool]string{true: "gone", false: first}[first == "fix"]; r.Second[k] != want {
+				t.Fatalf("row %d: the model's second run says %s of declaration %d, its first %s", i, r.Second[k], k, first)
+			}
+		}
+		p := leanJudgeRowPkg(t, i, r)
+		pkgs[i] = p
+		srcs[p.name] = append(srcs[p.name], p.src)
+		examples[p.name] = append(examples[p.name], p.examples...)
+		if len(p.uses) > 0 {
+			userImports[p.path] = true
+			userBody = append(userBody, p.uses...)
+		}
+	}
+	for name, src := range srcs {
+		write(filepath.Join("internal", name, name+".go"), "package "+name+"\n\n"+strings.Join(src, ""))
+		if len(examples[name]) > 0 {
+			write(filepath.Join("internal", name, "example_test.go"),
+				"package "+name+"\n\n"+strings.Join(examples[name], "\n\n")+"\n")
+		}
+	}
+	write("user/user.go", leanShrinkGoFile("", "user", userImports, userBody))
+
+	// findings returns each row's finding by declaration name.
+	findings := func() (shrink.Result, map[string]map[string]*shrink.Finding) {
+		res, err := shrink.Run(dir, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Skipped) > 0 {
+			t.Fatalf("shrink skipped %+v", res.Skipped)
+		}
+		byPkg := map[string]map[string]*shrink.Finding{}
+		for k := range res.Findings {
+			f := &res.Findings[k]
+			if f.Rule != rule.Overexported {
+				t.Fatalf("unexpected finding %+v", f)
+			}
+			if byPkg[f.Package] == nil {
+				byPkg[f.Package] = map[string]*shrink.Finding{}
+			}
+			if byPkg[f.Package][f.Name] != nil {
+				t.Fatalf("two findings of %s.%s", f.Package, f.Name)
+			}
+			byPkg[f.Package][f.Name] = f
+		}
+		return res, byPkg
+	}
+	seen := map[string]int{}
+	compare := func(run string, byPkg map[string]map[string]*shrink.Finding, want func(leanJudgeRow) []string) {
+		for i, r := range rows {
+			p := pkgs[i]
+			for k, w := range want(r) {
+				f := byPkg[p.path][p.names[k]]
+				got := leanJudgeStatus(f)
+				if w == "gone" {
+					if f != nil {
+						t.Errorf("%s run, row %d (%s), %s: Go reported %s, which the first run unexported", run, i, p.path, p.names[k], got)
+					}
+					continue
+				}
+				seen[w]++
+				if got != w {
+					key, _ := json.Marshal(r.Nodes)
+					t.Errorf("%s run, row %d (%s) %s, %s: Go said %s, Lean %s", run, i, p.path, key, p.names[k], got, w)
+				}
+			}
+		}
+	}
+	res, byPkg := findings()
+	compare("first", byPkg, func(r leanJudgeRow) []string { return r.First })
+	if t.Failed() {
+		return
+	}
+	if err := shrink.Apply(res.Findings); err != nil {
+		t.Fatal(err)
+	}
+	_, byPkg = findings()
+	compare("second", byPkg, func(r leanJudgeRow) []string { return r.Second })
+	for _, s := range []string{"silent", "fix", "base", "kept", "sibling", "taken"} {
+		if seen[s] == 0 {
+			t.Errorf("no declaration was %s: the table misses a case", s)
+		}
+	}
+}
