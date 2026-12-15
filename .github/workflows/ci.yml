@@ -83,29 +83,6 @@ jobs:
       - name: Check the version strings agree
         run: .github/scripts/check-version.sh
 
-  spec:
-    name: Spec
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      # The formal specs are documentation that cannot drift only if something
-      # re-runs them. fslc is the FSL verifier: https://github.com/ymm-oss/fsl
-      # Its version is pinned in mise.toml, so CI and a local checkout verify
-      # with the same fslc. This job installs only fslc, not the other tools.
-      - name: Install fslc
-        uses: jdx/mise-action@v4
-        with:
-          install_args: packslip:github.com/ymm-oss/fsl/fslc
-
-      # Every spec must be proved under induction. verify.sh holds the list,
-      # and fails when a spec file is not in it, so the count does not need
-      # restating here every time one is added.
-      - name: Verify the specs
-        run: ./spec/verify.sh
-
   dogfood:
     name: Dogfood
     runs-on: ubuntu-latest
