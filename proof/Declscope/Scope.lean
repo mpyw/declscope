@@ -43,8 +43,8 @@ What the model leaves out:
   with in-package tests, which is always blind.
 - What an ignore or the baseline answers: `Run.typeAnswer` and `Member.answered`.
 - The judgment of a level's directive over every declaration it reaches, which is
-  `unused_modes.fsl` (step 5 of #445). Here a directive is judged on one declaration, at
-  the level that decides it.
+  `Unused.lean`. Here a directive is judged on one declaration, at the level that decides
+  it.
 
 `TestScopeAgreesWithLean`, `TestTypeFixAgreesWithLean`, `TestNarrowAgreesWithLean` and
 `TestMemberFixAgreesWithLean` hold the Go gates to the model on every input of its tables.
