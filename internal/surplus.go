@@ -1,7 +1,7 @@
 // surplus.go implements the surplus rule: a //declscope:shared directive is
 // reported when declscope can see no use of what it widens from another
-// namespace. proof/Declscope/Surplus.lean is the model; that strict never reports a
-// reached declaration is the property everything here serves.
+// namespace. That strict never reports a reached declaration is the property
+// everything here serves.
 //
 // The rule is unlike the others in that it concludes from an absence. boundary
 // needs a use to find and qualify reads a name, but this rule reports because
@@ -11,19 +11,17 @@
 // holding something up breaks a package the analysis never saw. Every check
 // below therefore silences the rule on a doubt, and there is no fix.
 //
-// Every way a declaration is reached, and what answers for it (the value of
-// Reach in proof/Declscope/Surplus.lean in parentheses):
+// Every way a declaration is reached, and what answers for it:
 //
 //   - another namespace spells the name, or an unkeyed literal of an exact
-//     type writes it -> c.refs (Spelled)
-//   - a method set satisfies an interface contract in the package (Satisfied)
+//     type writes it -> c.refs
+//   - a method set satisfies an interface contract in the package
 //   - an exported type carries an unexported method out of the package, where
-//     an importer completes the satisfaction (Carried)
+//     an importer completes the satisfaction
 //   - a struct conversion writes fields pairwise, spelling none of them
-//     (Converted)
 //   - an unkeyed literal may write a field through a guessed type set
-//     -> c.unkeyedGuessed (Guessed)
-//   - //go:linkname or //export names the declaration as text (Linknamed)
+//     -> c.unkeyedGuessed
+//   - //go:linkname or //export names the declaration as text
 //   - an importer reaches an exported name (strict never judges one)
 //
 // seesAllFiles is separate, and not per declaration: an unread in-package
@@ -40,7 +38,6 @@
 // break a build: a directive is a comment. What it could do is turn a use
 // nobody saw into a boundary report somewhere else, which is the harm the
 // checks above exist to prevent, so they are the same checks.
-// proof/Declscope/Surplus.lean is the model for that half.
 package internal
 
 import (

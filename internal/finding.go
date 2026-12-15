@@ -121,8 +121,7 @@ func (c *collection) findingsOf(pass *analysis.Pass, opts Options, t *target) []
 
 // boundaryFindingFires reports whether the boundary rule reports t: the rule
 // is on, t is private to its namespace, and another namespace uses it. It is
-// the whole gate, and it reads no other rule's switch. proof/Declscope/BoundaryOff.lean
-// models it, and a leanmodel test holds it to the model.
+// the whole gate, and it reads no other rule's switch.
 func (c *collection) boundaryFindingFires(opts Options, t *target) bool {
 	return opts.Boundary.Reports() && t.scope == scope.Private && len(c.crossings(t)) > 0
 }
@@ -183,8 +182,7 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 
 // boundaryFindingFixOffered reports whether the boundary finding on t carries the fix
 // that inserts //declscope:shared on it. It is the whole guard, apart from what
-// report.go drops (subsumedByReport). proof/Declscope/Scope.lean models it, and
-// a leanmodel test holds it to the model.
+// report.go drops (subsumedByReport).
 func (c *collection) boundaryFindingFixOffered(opts Options, t *target) bool {
 	// When the author stated the scope ON THE DECLARATION, the conflict is
 	// between two explicit decisions and only they can resolve it: surplus
@@ -281,8 +279,6 @@ func (c *collection) qualifyFinding(pass *analysis.Pass, opts Options, t *target
 // qualifyFindingFires reports whether the naming rule reports t: the rule
 // asks something of t, and t's name does not carry its namespace. It reads
 // neither rules.naming.fix nor another rule's switch.
-// proof/Declscope/Naming.lean models it, and a leanmodel test holds it to the
-// model.
 func (c *collection) qualifyFindingFires(pass *analysis.Pass, opts Options, t *target) bool {
 	if !c.qualifyFindingApplies(pass, opts, t) {
 		return false
