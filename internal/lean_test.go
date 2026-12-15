@@ -15,6 +15,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -108,6 +109,24 @@ func (d leanDiagnostics) at(category string, line int) (reported, fixed bool) {
 // reads them as it reads a package folder.
 func leanAnalyze(t *testing.T, dir string, files map[string]string, variant []string, opts Options) leanDiagnostics {
 	t.Helper()
+	pass := leanPass(t, dir, files, variant)
+	out := leanDiagnostics{}
+	pass.Report = func(d analysis.Diagnostic) {
+		if out[d.Category] == nil {
+			out[d.Category] = map[int]analysis.Diagnostic{}
+		}
+		out[d.Category][pass.Fset.Position(d.Pos).Line] = d
+	}
+	if _, err := Run(pass, opts); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// leanPass type-checks the variant and returns the pass a driver would hand
+// the analyzer, as leanAnalyze describes, without running it.
+func leanPass(t *testing.T, dir string, files map[string]string, variant []string) *analysis.Pass {
+	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -142,12 +161,11 @@ func leanAnalyze(t *testing.T, dir string, files map[string]string, variant []st
 		Instances:  map[*ast.Ident]types.Instance{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
-	pkg, err := (&types.Config{}).Check("example.com/p", fset, parsed, info)
+	pkg, err := (&types.Config{Importer: leanUnsafeOnly{}}).Check("example.com/p", fset, parsed, info)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, files)
 	}
-	out := leanDiagnostics{}
-	pass := &analysis.Pass{
+	return &analysis.Pass{
 		Fset:      fset,
 		Files:     parsed,
 		Pkg:       pkg,
@@ -159,17 +177,20 @@ func leanAnalyze(t *testing.T, dir string, files map[string]string, variant []st
 			}
 			return os.ReadFile(path)
 		},
-		Report: func(d analysis.Diagnostic) {
-			if out[d.Category] == nil {
-				out[d.Category] = map[int]analysis.Diagnostic{}
-			}
-			out[d.Category][fset.Position(d.Pos).Line] = d
-		},
 	}
-	if _, err := Run(pass, opts); err != nil {
-		t.Fatal(err)
+}
+
+// leanUnsafeOnly imports unsafe, which a row may import to bind a name in
+// file scope, and nothing else.
+//
+//declscope:private // only leanPass type-checks with it
+type leanUnsafeOnly struct{}
+
+func (leanUnsafeOnly) Import(path string) (*types.Package, error) {
+	if path != "unsafe" {
+		return nil, fmt.Errorf("a lean row imports %s: only unsafe is served", path)
 	}
-	return out
+	return types.Unsafe, nil
 }
 
 // leanSource builds a file line by line and remembers the line of each mark.

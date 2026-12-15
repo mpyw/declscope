@@ -8,7 +8,8 @@ prints one JSON object per input of `Naming.Input.all`, with the inputs and the 
 `typefix`, `narrow` and `member` print the tables of `Scope`. `values` and `vocabulary`
 print the tables of `Config`, and `filter` the table of `Filter`. `unused` and `removal` print
 the tables of `Unused`, `surplus` the table of `Surplus`, and `ignore` the table of
-`UnusedIgnore`.
+`UnusedIgnore`. `rename-guarded`, `rename-reach`, `rename-selections` and `rename-reserved`
+print the tables of the four rename models.
 -/
 
 open Lean (Json toJson)
@@ -262,6 +263,76 @@ def surplusRow (L : Surplus.Layout) : Json :=
     ("fileLoose", toJson (L.looseAt .file L.file)),
     ("blockLoose", toJson (L.looseAt .block L.block))]
 
+def Declscope.RenameGuarded.Name.name : RenameGuarded.Name → String
+  | .old => "old"
+  | .new => "new"
+  | .other => "other"
+
+def namesJson (ns : List RenameGuarded.Name) : Json := Json.arr (ns.map fun n => toJson n.name).toArray
+
+def renameGuardedRow (r : RenameGuarded.Row) : Json :=
+  Json.mkObj [
+    ("newPredeclared", toJson r.newPredeclared),
+    ("decls", namesJson r.decls),
+    ("imports", Json.arr (r.imports.map namesJson).toArray),
+    ("ref", match r.ref with
+      | none => Json.null
+      | some (f, ls) => Json.mkObj [("file", toJson f), ("locals", namesJson ls)]),
+    ("offered", toJson r.verdict)]
+
+def Declscope.RenameReach.Kind.name : RenameReach.Kind → String
+  | .rewritten => "rewritten"
+  | .uncollected => "uncollected"
+  | .unseenTest => "unseenTest"
+  | .buildExcluded => "buildExcluded"
+  | .nonGo => "nonGo"
+
+def renameReachRow (fs : List RenameReach.File) : Json :=
+  Json.mkObj [
+    ("files", Json.arr (fs.map fun f => Json.mkObj [
+      ("kind", toJson f.kind.name),
+      ("writesOld", toJson f.writesOld),
+      ("declaresNew", toJson f.declaresNew),
+      ("linksOld", toJson f.linksOld)]).toArray),
+    ("offered", toJson (RenameReach.guard fs))]
+
+def Declscope.RenameSelections.Kind.name : RenameSelections.Kind → String
+  | .method => "method"
+  | .embedded => "embedded"
+
+def Declscope.RenameSelections.Place.name : RenameSelections.Place → String
+  | .h => "h"
+  | .e1 => "e1"
+  | .f1 => "f1"
+  | .e2 => "e2"
+
+def memberDeclJson : Option RenameSelections.Decl → Json
+  | none => Json.null
+  | some d => Json.mkObj [("place", toJson d.place.name), ("isMethod", toJson d.isMethod)]
+
+def renameSelectionsRow (r : RenameSelections.Row) : Json :=
+  Json.mkObj [
+    ("kind", toJson r.kind.name),
+    ("place", toJson r.place.name),
+    ("newMember", memberDeclJson r.newMember),
+    ("oldMember", memberDeclJson r.oldMember),
+    ("asksOld", toJson r.asksOld),
+    ("asksNew", toJson r.asksNew),
+    ("offered", toJson r.verdict)]
+
+def Declscope.RenameReserved.Word.name : RenameReserved.Word → String
+  | .a => "a"
+  | .b => "b"
+  | .c => "c"
+  | .f1 => "f1"
+  | .f2 => "f2"
+
+def renameReservedRow (r : RenameReserved.Row) : Json :=
+  Json.mkObj [
+    ("first", Json.arr #[toJson r.first.1.name, toJson r.first.2.name]),
+    ("second", Json.arr #[toJson (r.second.1.map (·.name)), toJson (r.second.2.map (·.name))]),
+    ("names", Json.arr (r.names.map fun w => toJson w.name).toArray)]
+
 def main (args : List String) : IO UInt32 := do
   let out ← IO.getStdout
   match args with
@@ -304,7 +375,20 @@ def main (args : List String) : IO UInt32 := do
   | ["surplus"] =>
     for L in Surplus.Layout.all do out.putStrLn (surplusRow L).compress
     return 0
+  | ["rename-guarded"] =>
+    for r in RenameGuarded.Row.all do out.putStrLn (renameGuardedRow r).compress
+    return 0
+  | ["rename-reach"] =>
+    for fs in RenameReach.table do out.putStrLn (renameReachRow fs).compress
+    return 0
+  | ["rename-selections"] =>
+    for r in RenameSelections.Row.all do out.putStrLn (renameSelectionsRow r).compress
+    return 0
+  | ["rename-reserved"] =>
+    for r in RenameReserved.Row.all do out.putStrLn (renameReservedRow r).compress
+    return 0
   | _ =>
     IO.eprintln ("usage: declscopemodel naming|boundary|scope|typefix|narrow|member|values|" ++
-      "vocabulary|filter|unused|removal|ignore|surplus")
+      "vocabulary|filter|unused|removal|ignore|surplus|rename-guarded|rename-reach|" ++
+      "rename-selections|rename-reserved")
     return 2
