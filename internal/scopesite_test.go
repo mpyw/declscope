@@ -10,6 +10,8 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+
+	"github.com/mpyw/declscope/internal/rule"
 )
 
 // scopesiteRemovalPass is a pass over one file holding content, and the
@@ -195,4 +197,53 @@ func BenchmarkScopesiteRemoval(b *testing.B) {
 			}
 		}
 	}
+}
+
+// TestScopesiteFileVsContainerPrecedence pins that a type's directive outranks
+// a file-level directive in both directions, and that the boundary diagnostic
+// names the type when the type decided.
+func TestScopesiteFileVsContainerPrecedence(t *testing.T) {
+	t.Run("type private overrides file shared", func(t *testing.T) {
+		var user fixtureSource
+		user.add("//declscope:shared")
+		user.add("")
+		user.add("package p")
+		user.add("")
+		user.add("//declscope:private")
+		user.add("type Box struct {")
+		user.mark("field", "\tval int")
+		user.add("}")
+		files := map[string]string{
+			"user.go":  user.text(),
+			"order.go": "package p\n\nvar _ = Box{}.val\n",
+		}
+		diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, DefaultOptions())
+		diag, ok := diags[string(rule.Boundary)][user.marks["field"]]
+		if !ok {
+			t.Fatal("expected boundary report on Box.val")
+		}
+		if !strings.Contains(diag.Message, "on Box") {
+			t.Errorf("message = %q, want it to name Box (container) rather than file", diag.Message)
+		}
+	})
+
+	t.Run("type shared overrides file private", func(t *testing.T) {
+		var user fixtureSource
+		user.add("//declscope:private")
+		user.add("")
+		user.add("package p")
+		user.add("")
+		user.add("//declscope:shared")
+		user.add("type Box struct {")
+		user.mark("field", "\tval int")
+		user.add("}")
+		files := map[string]string{
+			"user.go":  user.text(),
+			"order.go": "package p\n\nvar _ = Box{}.val\n",
+		}
+		diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, DefaultOptions())
+		if got, _ := diags.at(string(rule.Boundary), user.marks["field"]); got {
+			t.Errorf("unexpected boundary report on Box.val under type //declscope:shared")
+		}
+	})
 }

@@ -177,3 +177,78 @@ func renameBenchPass(b testing.TB, srcs map[string]string) *analysis.Pass {
 		ResultOf:  map[*analysis.Analyzer]any{inspect.Analyzer: inspector.New(files)},
 	}
 }
+
+// TestRenamePredeclaredWithoutRefs pins that safeToRename rejects predeclared
+// names (types.Universe.Lookup) even when the declaration has no references
+// anywhere in the package.
+func TestRenamePredeclaredWithoutRefs(t *testing.T) {
+	pass := fixturePass(t, t.TempDir(), map[string]string{
+		"a.go": "package p\n\nvar stale = 0\n",
+	}, []string{"a.go"})
+	opts := DefaultOptions()
+	c := collectFiles(pass, opts)
+	c.collectTargets(pass, opts)
+	c.collectRefs(pass)
+	tg := c.byObj[pass.Pkg.Scope().Lookup("stale")]
+	if tg == nil {
+		t.Fatal("stale is not a target")
+	}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"true", false},
+		{"len", false},
+		{"fresh", true},
+	} {
+		if got := c.safeToRename(pass, tg, tc.name); got != tc.want {
+			t.Errorf("safeToRename(stale -> %q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestRenameReservedFallback pins that a rejected first candidate claims
+// nothing (so another declaration may still claim that name), while an accepted
+// fallback candidate is reserved and blocks a later declaration from taking it.
+func TestRenameReservedFallback(t *testing.T) {
+	pass := fixturePass(t, t.TempDir(), map[string]string{
+		"a.go": strings.Join([]string{
+			"package p",
+			"",
+			"var a = 0",
+			"var b = 0",
+			"",
+			"func useA() {",
+			"\tcaptured := 1",
+			"\t_ = captured + a",
+			"}",
+			"",
+			"func useB() { _ = b }",
+			"",
+		}, "\n"),
+	}, []string{"a.go"})
+	opts := DefaultOptions()
+	c := collectFiles(pass, opts)
+	c.collectTargets(pass, opts)
+	c.collectRefs(pass)
+	ta := c.byObj[pass.Pkg.Scope().Lookup("a")]
+	tb := c.byObj[pass.Pkg.Scope().Lookup("b")]
+	if ta == nil || tb == nil {
+		t.Fatal("missing targets a or b")
+	}
+	if _, ok := c.renameFix(pass, ta, "captured", ""); ok {
+		t.Fatal("a -> captured should be rejected: captured by local in useA")
+	}
+	if c.rename != nil && c.rename.reserved["captured"] {
+		t.Fatal("rejected candidate \"captured\" must not be reserved")
+	}
+	if _, ok := c.renameFix(pass, ta, "f1", ""); !ok {
+		t.Fatal("a -> f1 should succeed as fallback")
+	}
+	if _, ok := c.renameFix(pass, tb, "f1", ""); ok {
+		t.Fatal("b -> f1 should be rejected: f1 was reserved by a")
+	}
+	if _, ok := c.renameFix(pass, tb, "captured", ""); !ok {
+		t.Fatal("b -> captured should succeed: a's rejected candidate was not reserved")
+	}
+}

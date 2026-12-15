@@ -928,6 +928,85 @@ func TestNestedConfigAnchorsToItsOwnDirectory(t *testing.T) {
 	}
 }
 
+// TestNestedNullScalarsAndEmptyFiltersInherit pins that explicit YAML nulls (~)
+// on every scalar key and empty filter lists (only: [], omit: []) in a nested
+// config leave the parent's settings intact rather than resetting to defaults
+// or matching nothing.
+func TestNestedNullScalarsAndEmptyFiltersInherit(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.com/m\n")
+	write(t, root, ".declscope.yaml", strings.Join([]string{
+		"defaults:",
+		"  unexported: shared",
+		"rules:",
+		"  naming:",
+		"    qualify: always",
+		"    exported: true",
+		"    fix: true",
+		"  boundary: off",
+		"  surplus: loose",
+		"  unused: loose",
+		"baseline: parent-baseline.yaml",
+		"filter:",
+		"  only: [\"sub/keep.go\", \"sub/skip.go\"]",
+		"  omit: [\"**/skip.go\"]",
+		"",
+	}, "\n"))
+	sub := filepath.Join(root, "sub")
+	write(t, sub, ".declscope.yaml", strings.Join([]string{
+		"defaults:",
+		"  unexported: ~",
+		"rules:",
+		"  naming:",
+		"    qualify: ~",
+		"    exported: ~",
+		"    fix: ~",
+		"  boundary: ~",
+		"  surplus: ~",
+		"  unused: ~",
+		"baseline: ~",
+		"filter:",
+		"  only: []",
+		"  omit: []",
+		"",
+	}, "\n"))
+
+	opts, _, err := config.Resolve(sub, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Unexported != scope.Shared {
+		t.Errorf("Unexported = %v, want shared", opts.Unexported)
+	}
+	if opts.Qualify != rule.QualifyModeAlways {
+		t.Errorf("Qualify = %v, want always", opts.Qualify)
+	}
+	if !opts.NameExported || !opts.NamingFix {
+		t.Errorf("NameExported=%v NamingFix=%v, want true/true", opts.NameExported, opts.NamingFix)
+	}
+	if opts.Boundary != rule.BoundaryModeOff {
+		t.Errorf("Boundary = %v, want off", opts.Boundary)
+	}
+	if opts.Surplus != rule.SurplusModeLoose {
+		t.Errorf("Surplus = %v, want loose", opts.Surplus)
+	}
+	if opts.Unused != rule.UnusedModeLoose {
+		t.Errorf("Unused = %v, want loose", opts.Unused)
+	}
+	if want := filepath.Join(root, "parent-baseline.yaml"); opts.BaselinePath != want {
+		t.Errorf("BaselinePath = %q, want %q", opts.BaselinePath, want)
+	}
+	if opts.Skips(filepath.Join(sub, "keep.go")) {
+		t.Error("empty child only: [] must not reject files admitted by parent")
+	}
+	if !opts.Skips(filepath.Join(sub, "other.go")) {
+		t.Error("empty child only: [] must not drop parent's only")
+	}
+	if !opts.Skips(filepath.Join(sub, "skip.go")) {
+		t.Error("empty child omit: [] must not drop parent's omit")
+	}
+}
+
 // TestExplicitConfigDoesNotChain checks that -config names one file and gets
 // one file. The caller said which rules to use, so nothing above is consulted.
 func TestExplicitConfigDoesNotChain(t *testing.T) {
