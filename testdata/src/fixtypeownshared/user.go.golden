@@ -13,10 +13,10 @@ type entry struct { // want `type entry is private to namespace "user", but is u
 }
 
 // Label states //declscope:shared too, but it is exported, so the directive
-// binds nothing before the fix either. The fix on pair is offered.
+// binds nothing before the fix either. The fix on pair is offered, and
+// Label's directive is deleted in the same run.
 //
 //declscope:shared
 type pair struct { // want `type pair is private to namespace "user", but is used from namespace "order"`
-	//declscope:shared // want `unused //declscope:shared on pair.Label: it already has shared scope`
 	Label string
 }

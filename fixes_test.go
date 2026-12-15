@@ -303,6 +303,13 @@ func TestSuggestedFixUnusedStrictWithheld(t *testing.T) {
 	analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, "fixunusedstrictwithheld")
 }
 
+// TestSuggestedFixUnusedStrictWidened checks that one run settles a field
+// that restates //declscope:shared under a type the boundary fix widens: the
+// run inserts the type's directive and deletes the field's (#456).
+func TestSuggestedFixUnusedStrictWidened(t *testing.T) {
+	analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, "fixunusedstrictwidened")
+}
+
 // TestSuggestedFixUnusedStrictSurplus checks the reasons the directive
 // rule's strict fix is withheld while surplus reads a //declscope:shared: an
 // ignore answering surplus (b.go), and a directive restating an enclosing one

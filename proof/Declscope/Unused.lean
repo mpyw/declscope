@@ -33,7 +33,7 @@ fix is still withheld where deleting the directive would change another report
 | --- | --- |
 | a taker crosses and is private | the boundary report names the level that decided (`unguarded_crossing_rule_rejected`) |
 | the pass does not read every file | a crossing the other variant sees (`partial_pass_rule_rejected`) |
-| a boundary fix widens a taker's type | the taker's scope (`owner_widened_rule_rejected`) |
+| private, and a boundary fix widens a taker's type | the taker's scope (`owner_widened_rule_rejected`) |
 | the next level out is reported and keeps its report | that report (`stuck_outer_rule_rejected`) |
 | shared under surplus, the next level out is shared | surplus's report on that directive (`Surplus.lean`) |
 | shared under surplus, an ignore of surplus on a taker | the ignore's own unused report (`Surplus.lean`) |
@@ -387,7 +387,8 @@ crossing may sit in a file it cannot see. -/
 def Removal.offered (r : Removal) (p : Pass) : Bool :=
   r.redundant && p == .full && !(r.surplusReads && r.restatesOuter) && !r.outerStuck &&
     r.takers.all fun t =>
-      !(r.boundary && r.stated == .«private» && p.sees t.reach) && !t.ownerWidened &&
+      !(r.boundary && r.stated == .«private» && p.sees t.reach) &&
+        !(r.stated == .«private» && t.ownerWidened) &&
         !(r.surplusReads && t.surplusIgnored)
 
 def Removal.passes (r : Removal) : List Pass := if r.testFiles then [.full, .«partial»] else [.full]
@@ -457,12 +458,33 @@ theorem partial_pass_rule_rejected :
 def widenedRemoval : Removal := { crossingRemoval with takers := [⟨.unreached, true, false⟩] }
 
 /-- With the directive kept, the field stays private under its widened type. With it
-deleted, the field takes the type's new //declscope:shared. -/
+deleted, the field takes the type's new //declscope:shared. A field that states
+//declscope:shared keeps its scope either way, so its deletion is offered in the same run
+(`widened_owner_keeps_scope`). -/
 theorem owner_widened_rule_rejected :
     widenedRemoval.deleted = false ∧
       (ownPrivateField.set .type (some .shared)).scope = .«private» ∧
-      ((ownPrivateField.set .decl none).set .type (some .shared)).scope = .shared := by
+      ((ownPrivateField.set .decl none).set .type (some .shared)).scope = .shared ∧
+      ({ widenedRemoval with stated := .shared } : Removal).deleted = true := by
   decide
+
+/-- Where the run deletes a directive that a member under a widened type takes its scope
+from, the member keeps its scope: the deletion and the type's new //declscope:shared together
+leave it where the type's insertion alone would. -/
+theorem widened_owner_keeps_scope (r : Removal) (h : r.deleted = true) (t : Taker)
+    (ht : t ∈ r.takers) (hw : t.ownerWidened = true) (i : Input) (hk : i.kind = .member)
+    (hd : i.decl = some r.stated) :
+    ((i.set .decl none).set .type (some .shared)).scope = (i.set .type (some .shared)).scope := by
+  obtain ⟨p, -, hp⟩ := List.any_eq_true.mp h
+  have ht' := List.all_eq_true.mp (Bool.and_eq_true_iff.mp hp).2 t ht
+  have hs : r.stated = .shared := by
+    cases hst : r.stated with
+    | shared => rfl
+    | «private» => simp [hst, hw] at ht'
+  rcases i with ⟨k, e, u, d, b, ty, f⟩
+  simp only at hk hd
+  subst hk hd
+  simp [hs, Input.set, Input.scope, Input.chain, Kind.reach, Input.at, resolve]
 
 /-- //declscope:private on a file, and on a block that holds every declaration of the file,
 under the shared default. -/
