@@ -611,7 +611,7 @@ func TestTypeFixAgreesWithLean(t *testing.T) {
 		}
 		for _, asInterface := range []bool{false, true} {
 			c, typ, _ := leanTypeBuild(opts, r.TypeExported, r.TypeOwn, r.Block, r.File, members, asInterface)
-			if got := c.boundaryFixOffered(opts, typ); got != r.FixOffered {
+			if got := c.boundaryFindingFixOffered(opts, typ); got != r.FixOffered {
 				t.Errorf("interface %v, row %+v: Go fix offered %v, Lean %v", asInterface, r, got, r.FixOffered)
 			}
 			offered[r.FixOffered]++
@@ -790,7 +790,7 @@ func TestMemberFixAgreesWithLean(t *testing.T) {
 			c.unseenScan = &unseenFiles{names: map[string]bool{}, linknamed: map[string]bool{}, all: r.Pass == "partial"}
 			widened := map[types.Object]bool{typ.obj: r.Widened}
 			m := mts[0]
-			got := c.boundaryFixOffered(opts, m) && !c.subsumedByReport(&analysis.Pass{}, m, finding{rule: rule.Boundary}, widened)
+			got := c.boundaryFindingFixOffered(opts, m) && !c.subsumedByReport(&analysis.Pass{}, m, finding{rule: rule.Boundary}, widened)
 			if got != r.Gate {
 				t.Errorf("interface %v, row %+v: Go writes the member's fix %v, Lean %v", asInterface, r, got, r.Gate)
 			}

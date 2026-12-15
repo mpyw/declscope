@@ -209,7 +209,7 @@ control "a type's directive is named as the member's own" internal/scopesite.go 
 control "exportedness does not fix the scope a directive is judged against" internal/scopesite.go \
     's/\tif isExported\(name\) \{\n\t\treturn scope\.Shared, true\n/\tif isExported(name) {\n\t\treturn scope.Shared, false\n/' \
     "${t_scope[@]}"
-# The boundary fix (boundaryFixOffered, unboundAtScopeSite): Scope.Run.typeFixOffered,
+# The boundary fix (boundaryFindingFixOffered, unboundAtScopeSite): Scope.Run.typeFixOffered,
 # Scope.fix_settles_and_binds, Scope.stated_level_fix_rejected and
 # Scope.unbound_guard_rejected.
 control "the boundary fix is offered where a level stated the scope" internal/finding.go \

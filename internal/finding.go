@@ -158,7 +158,7 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 		})
 	}
 
-	if !c.boundaryFixOffered(opts, t) {
+	if !c.boundaryFindingFixOffered(opts, t) {
 		return f
 	}
 	fix := c.directiveInsertionFix(pass, t, scope.Shared)
@@ -181,11 +181,11 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 	return f
 }
 
-// boundaryFixOffered reports whether the boundary finding on t carries the fix
+// boundaryFindingFixOffered reports whether the boundary finding on t carries the fix
 // that inserts //declscope:shared on it. It is the whole guard, apart from what
 // report.go drops (subsumedByReport). proof/Declscope/Scope.lean models it, and
 // a leanmodel test holds it to the model.
-func (c *collection) boundaryFixOffered(opts Options, t *target) bool {
+func (c *collection) boundaryFindingFixOffered(opts Options, t *target) bool {
 	// When the author stated the scope ON THE DECLARATION, the conflict is
 	// between two explicit decisions and only they can resolve it: surplus
 	// would have -fix silently overwrite the directive they wrote.

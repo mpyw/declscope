@@ -23,7 +23,7 @@ a directive that restates the scope in force. `Input.decided` is the `decided` r
 **The run** is one `-fix` over a type and any number of its members. Every fix in a run is
 made from the same source, so no fix sees what another is about to write. The boundary
 fix writes //declscope:shared on a declaration that crosses and whose scope no level
-stated (`boundaryFixOffered`). On a type, that directive reaches every member, so three
+stated (`boundaryFindingFixOffered`). On a type, that directive reaches every member, so three
 guards keep the run from making a report it did not start with:
 
 - A member's own fix is dropped where the type is about to be widened, by this pass, or by
@@ -403,10 +403,10 @@ def Run.unbinds (r : Run) : Bool :=
     (r.memberInput m).boundAt == some .decl && (r.memberInput m).decided &&
       (r.memberInput m).scope == .shared
 
-/-- `boundaryFixOffered` on the type. -/
+/-- `boundaryFindingFixOffered` on the type. -/
 def Run.typeFixOffered (r : Run) : Bool := (r.typeInput).boundAt.isNone && !r.unbinds
 
-/-- `boundaryFixOffered` on a member, and not `subsumedByReport`. `widened` says the type's
+/-- `boundaryFindingFixOffered` on a member, and not `subsumedByReport`. `widened` says the type's
 fix is reported in this pass. A partial pass also defers to the full pass on a type the
 default left private: only the full pass sees every crossing of it. -/
 def Run.memberGate (r : Run) (p : Pass) (widened : Bool) (m : Member) : Bool :=
