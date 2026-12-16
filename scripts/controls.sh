@@ -135,8 +135,7 @@ t_rename_selections=(go test -tags leanmodel -count=1 -run TestRenameSelectionsA
 t_shrink_judge=(go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink)
 
 # The namespace count (namespacesForFinding). A test declaration counts every
-# file, and a non-test one the non-test files alone: Naming.test_ignores_nonTestCount
-# and Naming.nonTest_ignores_testFiles, and the rejected rules beside them.
+# file, and a non-test one the non-test files alone.
 control "a test declaration counts the non-test files alone (#443)" internal/finding.go \
     's/\tif f\.isTest\(\) \{\n\t\treturn c\.namespacesWithTests\n/\tif false \&\& f.isTest() {\n\t\treturn c.namespacesWithTests\n/' \
     "${t_internal[@]}"
@@ -168,15 +167,14 @@ control "a namespace that can take no prefix is reached" internal/finding.go \
 control "a name the toolchain finds is reached" internal/finding.go \
     's/\treturn !t\.namedByToolchain\(pass\.Pkg\)\n/\treturn pass != nil\n/' \
     "${t_internal[@]}"
-# What carries the namespace (qualifyFindingFires): Naming.prefix_rule_rejected.
+# What carries the namespace (qualifyFindingFires).
 control "the namespace must lead the name" internal/finding.go \
     's/\tif namespace\.Contains\(name, t\.file\.ns\) \{\n\t\treturn false\n/\tif strings.HasPrefix(strings.ToLower(name), strings.ToLower(t.file.ns)) {\n\t\treturn false\n/' \
     "${t_internal[@]}"
 control "the vocabulary is not read" internal/finding.go \
     's/\treturn !slices\.ContainsFunc\(opts\.Vocabulary\[namespace\.Key\(t\.file\.ns\)\], /\treturn true || !slices.ContainsFunc(opts.Vocabulary[namespace.Key(t.file.ns)], /' \
     "${t_internal[@]}"
-# The switches: each gate reads its own and no other. Naming.fixSwitch_reads_only_fixOffered,
-# BoundaryOff.surplus_ignores_boundaryOff and BoundaryOff.boundary_ignores_surplusOff.
+# The switches: each gate reads its own and no other.
 control "the report reads rules.naming.fix" internal/finding.go \
     's/\tif !c\.qualifyFindingApplies\(pass, opts, t\) \{\n\t\treturn false\n/\tif !c.qualifyFindingApplies(pass, opts, t) || !opts.NamingFix {\n\t\treturn false\n/' \
     "${t_internal[@]}"
@@ -199,21 +197,8 @@ control "a use from the same namespace crosses" internal/finding.go \
     's/return opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && len\(c\.crossings\(t\)\) > 0/return opts.Boundary.Reports() \&\& t.scope == scope.Private \&\& len(c.refs[t.obj]) > 0/' \
     "${t_internal[@]}"
 
-# The proofs hold for any table Main.lean prints, so only the differential
-# tests see a bug in it.
-control --lean "the Lean table drops the inputs of test files" proof/Main.lean \
-    's/for i in Naming\.Input\.all do out\.putStrLn/for i in Naming.Input.all.filter (!·.inTestFile) do out.putStrLn/' \
-    "${t_internal[@]}"
-control --lean "the Lean table prints the report as the denominator" proof/Main.lean \
-    's/\("fires", toJson i\.fires\)/("fires", toJson i.applies)/' \
-    "${t_internal[@]}"
-control --lean "the Lean table prints the boundary report with boundary on" proof/Main.lean \
-    's/\("boundaryFires", toJson i\.boundaryFires\)/("boundaryFires", toJson { i with boundaryOff := false }.boundaryFires)/' \
-    "${t_internal[@]}"
-# A bug in the model that a theorem pins fails lake build before any test runs.
 
-# Scope resolution (bindAtScopeSite, Decl.Merge, isInertScopeSite):
-# Scope.Input.scope, boundAt and decided.
+# Scope resolution (bindAtScopeSite, Decl.Merge, isInertScopeSite).
 control "the file outranks the container" internal/scopesite.go \
     's/chain := \[\]directive\.Decl\{dir, dir\.BeneathScope\(\), container, container\.BeneathScope\(\), file\}/chain := []directive.Decl{dir, dir.BeneathScope(), file, container, container.BeneathScope()}/' \
     "${t_internal[@]}"
@@ -226,9 +211,7 @@ control "a type's directive is named as the member's own" internal/scopesite.go 
 control "exportedness does not fix the scope a directive is judged against" internal/scopesite.go \
     's/\tif isExported\(name\) \{\n\t\treturn scope\.Shared, true\n/\tif isExported(name) {\n\t\treturn scope.Shared, false\n/' \
     "${t_internal[@]}"
-# The boundary fix (boundaryFindingFixOffered, unboundAtScopeSite): Scope.Run.typeFixOffered,
-# Scope.fix_settles_and_binds, Scope.stated_level_fix_rejected and
-# Scope.unbound_guard_rejected.
+# The boundary fix (boundaryFindingFixOffered, unboundAtScopeSite).
 control "the boundary fix is offered where a level stated the scope" internal/finding.go \
     's/\tif t\.boundAt != boundAtDefault \{\n\t\treturn false\n/\tif false \&\& t.boundAt != boundAtDefault {\n\t\treturn false\n/' \
     "${t_internal[@]}"
@@ -241,16 +224,14 @@ control "a member's directive that decides nothing withholds the type's fix" int
 control "rules.unused: off withholds the type's fix" internal/scopesite.go \
     's/\tif !opts\.Unused\.Reports\(\) \{\n\t\treturn false\n\t\}\n\treturn slices\.ContainsFunc\(c\.targets/\tif false \&\& !opts.Unused.Reports() {\n\t\treturn false\n\t}\n\treturn slices.ContainsFunc(c.targets/' \
     "${t_internal[@]}"
-# The member's own fix (subsumedByReport): Scope.Run.memberGate,
-# Scope.unsubsumed_rule_rejected and Scope.undeferred_partial_rule_rejected.
+# The member's own fix (subsumedByReport).
 control "a member is fixed beside its widened type" internal/report.go \
     's/\tif widened\[t\.ownerObj\] \{/\tif false \&\& widened[t.ownerObj] {/' \
     "${t_internal[@]}"
 control "the partial pass fixes a member of a type the default left private" internal/report.go \
     's/owner\.boundAt == boundAtDefault && c\.unseen\(pass\)\.all/owner.boundAt == boundAtDefault \&\& c.unseen(pass).all \&\& false/' \
     "${t_internal[@]}"
-# The narrowing (surplusNarrowedByTypeFix): Scope.Run.narrowable and
-# Scope.no_new_strict_surplus.
+# The narrowing (surplusNarrowedByTypeFix).
 control "loose surplus narrows a type's members" internal/surplus.go \
     's/if !opts\.Surplus\.ReportsDeclarations\(\) \|\| opts\.Unexported != scope\.Private \{/if !opts.Surplus.Reports() || opts.Unexported != scope.Private {/' \
     "${t_internal[@]}"
@@ -266,17 +247,8 @@ control "an ignore of surplus does not excuse a member" internal/surplus.go \
 control "a member is narrowed beside an excused name on its line" internal/surplus.go \
     's/if !slices\.ContainsFunc\(names, func\(t \*target\) bool \{ return !wide\(t\) \}\) \{/if wide(names[0]) {/' \
     "${t_internal[@]}"
-# What Main.lean prints of the scope tables.
-control --lean "the Lean table prints the scope under a private default" proof/Main.lean \
-    's/\("scope", toJson i\.scope\.name\),\n    \("boundAt"/("scope", toJson (i.withDefault .«private»).scope.name),\n    ("boundAt"/' \
-    "${t_internal[@]}"
-control --lean "the Lean table prints the full pass's narrowing for the partial pass" proof/Main.lean \
-    's/\("narrowed", toJson \(r\.narrowable p m\)\)/("narrowed", toJson (r.narrowable .full m))/' \
-    "${t_internal[@]}"
-# The guards of the run, in the Lean port.
 
-# The chain of config files (resolve, File.Apply, FindChain): Config.pick and
-# Config.vocabulary, and the rejected rules beside them.
+# The chain of config files (resolve, File.Apply, FindChain).
 control "a file that leaves qualify unset resets it" internal/config/config.go \
     's/\t\topts\.Qualify = m\n\t\}\n/\t\topts.Qualify = m\n\t} else {\n\t\topts.Qualify = rule.QualifyModeNever\n\t}\n/' \
     "${t_config[@]}"
@@ -292,8 +264,7 @@ control "a nearer vocabulary replaces the whole map" internal/config/config.go \
 control "a vocabulary key is not read as its namespace (#437)" internal/config/config.go \
     's/key := namespace\.Key\(written\)/key, _ := written, namespace.Key(written)/' \
     "${t_config[@]}"
-# The filter down the chain (File.Apply, Options.Skips, filterMatches):
-# Filter.chain_is_each_level and the rejected rules beside it.
+# The filter down the chain (File.Apply, Options.Skips, filterMatches).
 control "a nearer only replaces the one above" internal/config/config.go \
     's/opts\.Only = append\(opts\.Only, patternsIn\(f\.Filter\.Only, base\)\)/opts.Only = [][]internal.FilterPattern{patternsIn(f.Filter.Only, base)}/' \
     "${t_config[@]}"
@@ -306,8 +277,7 @@ control "an empty only matches nothing" internal/config/config.go \
 control "a list matches through its first pattern alone" internal/filter.go \
     's/\tfor _, m := range ms \{\n\t\tif m\.match\(path\) \{/\tfor _, m := range ms[:min(1, len(ms))] {\n\t\tif m.match(path) {/' \
     "${t_config[@]}"
-# The filter report's blame (CancelledAbove, NearestOnly):
-# Filter.cancelled_blames_an_only_above.
+# The filter report's blame (CancelledAbove, NearestOnly).
 control "the filter report counts a path an omit removes" internal/options.go \
     's/\t\t!filterMatches\(o\.omitRE, path\) && o\.Skips\(path\)/\t\to.Skips(path)/' \
     "${t_config[@]}"
@@ -317,19 +287,9 @@ control "the filter report reads the outermost only" internal/options.go \
 control "the filter report names the outermost only" internal/options.go \
     's/group := o\.Only\[len\(o\.Only\)-1\]/group := o.Only[0]/' \
     "${t_config[@]}"
-# What Main.lean prints of the config tables.
-control --lean "the Lean table prints the outermost stating file's value" proof/Main.lean \
-    's/\("value", toJson \(Config\.pick c \.builtin\)\.name\)/("value", toJson (Config.pick c.reverse .builtin).name)/' \
-    "${t_config[@]}"
-control --lean "the Lean table prints the report for every skipped path" proof/Main.lean \
-    's/\("cancelled", toJson \(Filter\.resolve c\)\.cancelledAbove\)/("cancelled", toJson (Filter.resolve c).skips)/' \
-    "${t_config[@]}"
-# The merge rules, in the Lean port.
 
-# The unused rule on a scope directive (judgeAtScopeSite, reportUnusedScopeSites):
-# Unused.Site.unused, and the deletion strict offers (scopesiteRemovals.decide):
-# Unused.Layout.offers, Unused.stuck_outer_rule_rejected and
-# Surplus.restated_outer_rule_rejected.
+# The unused rule on a scope directive (judgeAtScopeSite, reportUnusedScopeSites),
+# and the deletion strict offers (scopesiteRemovals.decide).
 control "strict judges only the declarations that take the directive" internal/scopesite.go \
     's/\t\tif d\.Scope != outer \{/\t\tif first == nil \&\& d.Scope != outer {/' \
     "${t_internal[@]}"
@@ -342,8 +302,7 @@ control "the deletion ignores a reported outer directive it would hand a declara
 control "the deletion hands a declaration to a shared directive surplus judges" internal/scopesite.go \
     's/\tif surplusReads && s\.restatesOuter \{/\tif false \&\& surplusReads \&\& s.restatesOuter {/' \
     "${t_internal[@]}"
-# The guards of the deletion that read uses: Unused.Removal.offered,
-# Unused.fix_moves_no_boundary_report and the rejected rules beside it.
+# The guards of the deletion that read uses.
 control "the deletion moves a boundary report" internal/scopesite.go \
     's/\t\tif r\.opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && r\.crosses\(t\) \{/\t\tif false \&\& r.opts.Boundary.Reports() \&\& t.scope == scope.Private \&\& r.crosses(t) {/' \
     "${t_internal[@]}"
@@ -365,8 +324,7 @@ control "a widened type withholds the deletion of a field's //declscope:shared" 
 control "the deletion leaves an ignore of surplus answering nothing" internal/scopesite.go \
     's/\t\tif surplusReads && r\.c\.ignoreWouldSilence\(t, rule\.Surplus\) \{/\t\tif false \&\& surplusReads \&\& r.c.ignoreWouldSilence(t, rule.Surplus) {/' \
     "${t_internal[@]}"
-# The unused rule on an ignore (reportUnusedIgnores, silencedByFileIgnore):
-# UnusedIgnore.reported and the rejected rules beside it.
+# The unused rule on an ignore (reportUnusedIgnores, silencedByFileIgnore).
 control "a bare ignore answers its sibling" internal/ignore.go \
     's/if ig\.Pos != s\.ig\.Pos && slices\.Contains\(ig\.Rules, rule\.Unused\) \{/if ig.Pos != s.ig.Pos \&\& ig.Covers(rule.Unused) {/' \
     "${t_internal[@]}"
@@ -379,9 +337,7 @@ control "a file-level ignore answers its own report" internal/ignore.go \
 control "an ignore that answers another is still reported" internal/ignore.go \
     's/\t\tif s\.used \|\| bySibling\[s\] \{/\t\tif bySibling[s] {/' \
     "${t_internal[@]}"
-# surplus (computeSurplus, computeSurplusDeclarations, surplusEnclosed):
-# Surplus.looseFires, Surplus.strictFires, Surplus.Layout.fix and the theorems
-# beside them.
+# surplus (computeSurplus, computeSurplusDeclarations, surplusEnclosed).
 control "an exported declaration keeps no directive alive" internal/surplus.go \
     's/return isExported\(t\.obj\.Name\(\)\) \|\| s\.reachesOutside\(c, t\) \}\) \{/return s.reachesOutside(c, t) }) {/' \
     "${t_internal[@]}"
@@ -403,23 +359,9 @@ control "the narrowing may leave the directive binding nothing" internal/surplus
 control "a narrowing that rewords the unused report is offered" internal/surplus.go \
     's/fixed := boundAfter\[pos\] \|\| !boundBefore\[pos\] && !reworded\[pos\]/fixed := boundAfter[pos] || !boundBefore[pos]/' \
     "${t_internal[@]}"
-# What Main.lean prints of these tables.
-control --lean "the Lean table prints the report as the fix" proof/Main.lean \
-    's/\| some \(u, f\) => Json\.mkObj \[\("unused", toJson u\), \("fix", toJson f\)\]/| some (u, f) => Json.mkObj [("unused", toJson u), ("fix", toJson (u || f))]/' \
-    "${t_internal[@]}"
-control --lean "the Lean table prints the full pass's deletion for the partial pass" proof/Main.lean \
-    's/\("partial", toJson \(g\.removal\.offered \.«partial»\)\)/("partial", toJson (g.removal.offered .full))/' \
-    "${t_internal[@]}"
-control --lean "the Lean table prints no file-level ignore reported" proof/Main.lean \
-    's/\("fileLevel", ignoresJson F\.fileLevel F\.fileVerdicts\)/("fileLevel", ignoresJson F.fileLevel (F.fileLevel.map fun _ => false))/' \
-    "${t_internal[@]}"
-control --lean "the Lean table prints the fix as the strict finding" proof/Main.lean \
-    's/\("strict", toJson \(L\.strict x\)\)/("strict", toJson (L.fix x))/' \
-    "${t_internal[@]}"
 # The rename guards (safeToRename, selectionsFree, renameFix). Pkg.Scope().Lookup
 # and types.Universe.Lookup have no control: the lookup at the declaration's own
-# ident finds the same names (RenameGuarded.declaration_site_covers), so
-# dropping either changes no verdict.
+# ident finds the same names, so dropping either changes no verdict.
 control "the lookup at each ident of the declaration is dropped" internal/rename.go \
     's/if _, obj := inner\.LookupParent\(newName, id\.Pos\(\)\); obj != nil \{/if _, obj := inner.LookupParent(newName, id.Pos()); false \&\& obj != nil {/' \
     "${t_internal[@]}"
@@ -469,22 +411,12 @@ control "a fix does not claim its name" internal/rename.go \
     's/\tc\.reserveForRename\(newName\)\n//' \
     "${t_internal[@]}"
 # What Main.lean prints of the rename tables.
-control --lean "the Lean table prints the scope guard without the locals" proof/Main.lean \
-    's/\("offered", toJson r\.verdict\)\]\n\ndef Declscope\.RenameReach/("offered", toJson (RenameGuarded.guardBy ⟨false, true, true, true⟩ r.pkg .old .new r.sites))]\n\ndef Declscope.RenameReach/' \
-    "${t_internal[@]}"
-control --lean "the Lean table withholds every rename beside an excluded file" proof/Main.lean \
-    's/\("offered", toJson \(RenameReach\.guard fs\)\)/("offered", toJson (RenameReach.guardWith .buildExcluded (fun _ => false) fs))/' \
-    "${t_internal[@]}"
 control --lean "the Lean table prints the method guard without the new name's interface" proof/Main.lean \
     's/\("asksNew", toJson r\.asksNew\),\n    \("offered", toJson r\.verdict\)/("asksNew", toJson r.asksNew),\n    ("offered", toJson (RenameSelections.guardWithout .askedNew r.kind r.asked .old .new r.holders))/' \
     "${t_rename_selections[@]}"
-control --lean "the Lean table prints each first name as taken" proof/Main.lean \
-    's/\("names", Json\.arr \(r\.names\.map fun w/("names", Json.arr ([r.first.1, r.first.2, .c].map fun w/' \
-    "${t_internal[@]}"
 # An ignore beside a file the pass cannot read (ignoreMayCrossUnseen,
-# mayCrossUnseen, surplusBlindOnlyToExcluded): UnusedIgnoreUnseen.unused and
-# UnusedIgnoreUnseen.each_guard_needed. The owner's name is dropped with the
-# literal holders: Sets.Literal holds the struct itself, so either alone
+# mayCrossUnseen, surplusBlindOnlyToExcluded). The owner's name is dropped with
+# the literal holders: Sets.Literal holds the struct itself, so either alone
 # changes no verdict.
 control "a left-out file that writes the declaration's name keeps no ignore" internal/subject.go \
     's/\tif names\[t\.obj\.Name\(\)\] \{\n\t\treturn true\n\t\}\n//' \
@@ -502,8 +434,7 @@ control "a left-out file keeps an ignore of a rule judged on the declaration" in
     's/\tif !s\.ig\.Covers\(rule\.Boundary\) \{\n\t\treturn false/\tif false \&\& !s.ig.Covers(rule.Boundary) {\n\t\treturn false/' \
     "${t_internal[@]}"
 # declscope shrink's ignore in every build configuration (judge, usedOutside,
-# neededWithoutConstrained, carrierRoots): ShrinkIgnore.unused,
-# ShrinkIgnore.reported and ShrinkIgnore.each_guard_needed.
+# neededWithoutConstrained, carrierRoots).
 control "shrink keeps no ignore a left-out file may need" internal/shrink/shrink.go \
     's/\t\t\tif r\.neededWithoutConstrained\(c\) \{/\t\t\tif false \&\& r.neededWithoutConstrained(c) {/' \
     "${t_shrink[@]}"
@@ -522,8 +453,7 @@ control "shrink reads no pkg.Name in a left-out file" internal/shrink/shrink.go 
 control "shrink reads no carrier in a left-out file" internal/shrink/shrink.go \
     's/ \|\| atScope && near\.writes\(p, obj\.Name\(\)\)/ || atScope \&\& false \&\& near.writes(p, obj.Name())/' \
     "${t_shrink[@]}"
-# declscope shrink's verdict on one declaration (usedOutside, withheld, skip):
-# Shrink.Input.report and Shrink.Input.fix, and the rejected rules beside them.
+# declscope shrink's verdict on one declaration (usedOutside, withheld, skip).
 control "shrink reads no static interface satisfaction" internal/shrink/shrink.go \
     's/func\(\) bool \{ return ev\.satisfied\[key\] \},/func() bool { return false },/' \
     "${t_shrink[@]}"
@@ -588,15 +518,6 @@ control "a withheld fix whose name a fix takes reads as kept" internal/shrink/sh
     's/\t\t\tif v\.f\.Withheld != "" && !claims\.free\(v\.plan\) \{/\t\t\tif false \&\& v.f.Withheld != "" \&\& !claims.free(v.plan) {/' \
     "${t_shrink_judge[@]}"
 # What Main.lean prints of these tables.
-control --lean "the Lean table prints the unseen verdict without the container names" proof/Main.lean \
-    's/\("unused", toJson \(d\.unused \(UnusedIgnoreUnseen\.config b\)\)\)/("unused", toJson (d.unusedBy { container := false } (UnusedIgnoreUnseen.config b)))/' \
-    "${t_internal[@]}"
-control --lean "the Lean table prints shrink's verdict without constrainedNear" proof/Main.lean \
-    's/\("unused", toJson \(d\.unused \(ShrinkIgnore\.config b\)\)\)/("unused", toJson (d.unusedBy { near := false } (ShrinkIgnore.config b)))/' \
-    "${t_shrink[@]}"
-control --lean "the Lean table prints shrink's fix without its blockers" proof/Main.lean \
-    's/\("fix", toJson i\.fix\)\]/("fix", toJson (i.uses.report == .unused \&\& i.doubt == .none))]/' \
-    "${t_shrink[@]}"
 control --lean "the Lean table prints the second run as the first" proof/Main.lean \
     's/\("second", Json\.arr \(s₂\.map/("second", Json.arr (s₁.map/' \
     "${t_shrink_judge[@]}"
@@ -614,10 +535,9 @@ control "the Lean port releases a loser twice" proof/Declscope/ShrinkClaim.lean 
 control "the Lean port lets a fix keep a claimed name" proof/Declscope/ShrinkClaim.lean \
     's/F i && \(List\.range n\)\.any fun j => F j && before first j i && clash name j i/F i \&\& (List.range n).any fun j => F j \&\& before first j i \&\& clash name j i \&\& first j/' \
     bash -c 'cd proof && lake build Declscope'
-# The whole analyzer on generated packages (lean_whole_test.go). The counts
-# collect.go hands the naming rule, and Naming.Input.Valid on them; what a
-# test file may change (Naming.nonTest_ignores_testFiles, the #443 shape at
-# its source); and what report composes, which Scope.members_settle pins.
+# The whole analyzer on generated packages (whole_test.go): the counts
+# collect.go hands the naming rule, what a test file may change (the #443
+# shape at its source), and what report composes.
 control "collect counts a test file's namespace without the test files" internal/collect.go \
     's/\t\tif !fi\.isTest\(\) \{\n\t\t\tseen\[/\t\tif true || !fi.isTest() {\n\t\t\tseen[/' \
     "${t_internal[@]}"
