@@ -362,7 +362,7 @@ func messageOfScopeSite(s *scopeSite, redundant bool) string {
 
 // rewordedAtScopeSite reports whether narrowing the declarations in narrowed
 // would change the unused report on d, a directive that binds nothing and so
-// is reported whenever the rule is on, or on any surviving redundant outer
+// is reported whenever the rule is on, or on a redundant outer
 // //declscope:shared directive in d's chain.
 //
 // A narrowed declaration that took d's scope states //declscope:private
@@ -401,30 +401,16 @@ func (c *collection) rewordedAtScopeSite(opts Options, d directive.Decl, narrowe
 	}
 	// Under unused: strict, narrowing a declaration beneath s introduces
 	// //declscope:private, flipping overridden on any enclosing //declscope:shared
-	// directive. If that outer directive is reported and survives this run, its
-	// unused wording would change. Walk each chain from outermost to innermost
-	// so survival propagates through enclosing shared directives.
-	hasUnusedIgnore := func(ignores []directive.Ignore) bool {
-		return slices.ContainsFunc(ignores, func(ig directive.Ignore) bool { return ig.Covers(rule.Unused) })
-	}
-	hasSurplusIgnoredTaker := func(pos token.Pos) bool {
-		return slices.ContainsFunc(c.targets, func(t *target) bool {
-			return t.boundBy.HasScope && t.boundBy.ScopePos == pos && c.ignoreWouldSilence(t, rule.Surplus)
-		})
-	}
+	// directive. Its unused wording would then change, unless the run deletes it.
+	// Every such directive is treated as surviving. Here the outermost one
+	// always has a private level beyond it, so it is needed and stays.
 	for _, chain := range s.outerChains {
-		survivingShared := false
-		for j := len(chain) - 1; j >= 0; j-- {
-			outer, ok := c.scopes[chain[j]]
+		for _, pos := range chain {
+			outer, ok := c.scopes[pos]
 			if !ok || outer.dir.Scope != scope.Shared {
 				continue
 			}
-			ignored := hasUnusedIgnore(outer.dir.Ignores)
-			kept := survivingShared || !outer.redundant() || outer.dir.HasExtraScope || ignored || hasSurplusIgnoredTaker(outer.dir.ScopePos)
-			if !kept {
-				continue
-			}
-			survivingShared = true
+			ignored := slices.ContainsFunc(outer.dir.Ignores, func(ig directive.Ignore) bool { return ig.Covers(rule.Unused) })
 			if !outer.redundant() || outer.overridden || ignored {
 				continue
 			}
