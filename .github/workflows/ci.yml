@@ -87,10 +87,9 @@ jobs:
   # lean-toolchain pins the Lean version, which elan installs on first use.
   # verify.sh builds the proofs, checks their axioms, and builds
   # declscopemodel. The leanmodel differential tests then hold Go's
-  # selectionsFree and shrink judging to the models' tables. Each control
-  # edits a file in place, so the controls run in jobs of their own, each with
-  # a checkout of its own, split into shards because each runs whole Go test
-  # packages.
+  # selectionsFree and shrink judging to the models' tables. The controls are
+  # split into shards because each runs whole Go test packages. Within a
+  # shard, the controls on Go files run in parallel through -overlay.
   proof:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
