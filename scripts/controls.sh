@@ -124,11 +124,12 @@ trap restore_pending EXIT
 trap 'restore_pending; exit 130' INT TERM
 
 # Each control names the packages whose Go tests must catch its bug: the one
-# the bug is in, and the root package, which runs the analyzer over the
+# the bug is in (t_internal also holds the small packages internal builds on),
+# and the root package, which runs the analyzer over the
 # testdata/src fixtures. A whole package runs, so any test in it may catch the
 # bug. The differential tests of the models proof/ keeps catch bugs in the
 # code those models hold.
-t_internal=(go test -count=1 . ./internal)
+t_internal=(go test -count=1 . ./internal ./internal/directive ./internal/rule)
 t_config=(go test -count=1 . ./internal/config)
 t_shrink=(go test -count=1 ./internal/shrink)
 t_rename_selections=(go test -tags leanmodel -count=1 -run TestRenameSelectionsAgreesWithLean ./internal)
@@ -276,17 +277,17 @@ control "an empty only matches nothing" internal/config/config.go \
     "${t_config[@]}"
 control "a list matches through its first pattern alone" internal/filter.go \
     's/\tfor _, m := range ms \{\n\t\tif m\.match\(path\) \{/\tfor _, m := range ms[:min(1, len(ms))] {\n\t\tif m.match(path) {/' \
-    "${t_config[@]}"
+    "${t_internal[@]}"
 # The filter report's blame (CancelledAbove, NearestOnly).
 control "the filter report counts a path an omit removes" internal/options.go \
     's/\t\t!filterMatches\(o\.omitRE, path\) && o\.Skips\(path\)/\t\to.Skips(path)/' \
-    "${t_config[@]}"
+    "${t_internal[@]}"
 control "the filter report reads the outermost only" internal/options.go \
     's/filterMatches\(o\.onlyRE\[len\(o\.onlyRE\)-1\], path\)/filterMatches(o.onlyRE[0], path)/' \
-    "${t_config[@]}"
+    "${t_internal[@]}"
 control "the filter report names the outermost only" internal/options.go \
     's/group := o\.Only\[len\(o\.Only\)-1\]/group := o.Only[0]/' \
-    "${t_config[@]}"
+    "${t_internal[@]}"
 
 # The unused rule on a scope directive (judgeAtScopeSite, reportUnusedScopeSites),
 # and the deletion strict offers (scopesiteRemovals.decide).
@@ -297,10 +298,19 @@ control "strict reports no redundant directive" internal/scopesite.go \
     's/unused := func\(s \*scopeSite\) bool \{ return !s\.bound \|\| strict && s\.redundant\(\) \}/unused := func(s *scopeSite) bool { return !s.bound }/' \
     "${t_internal[@]}"
 control "the deletion ignores a reported outer directive it would hand a declaration" internal/scopesite.go \
-    's/\t\tif ok && r\.unused\(outer\) && !r\.fixable\(outer\) \{/\t\tif false \&\& ok \&\& r.unused(outer) \&\& !r.fixable(outer) {/' \
+    's/\t\t\tif r\.unused\(outer\) && \(r\.reported\[outer\] \|\| !outer\.redundant\(\)\) \{/\t\t\tif false \&\& r.unused(outer) \&\& (r.reported[outer] || !outer.redundant()) {/' \
+    "${t_internal[@]}"
+control "the deletion looks only at the nearest outer directive" internal/scopesite.go \
+    's/\t\t\tif _, deleted := r\.edit\(outer\); deleted \{\n\t\t\t\tcontinue\n\t\t\t\}/\t\t\tif _, deleted := r.edit(outer); deleted {\n\t\t\t\tbreak\n\t\t\t}/' \
+    "${t_internal[@]}"
+control "the deletion counts an unreported outer directive as deleted" internal/scopesite.go \
+    's/\tif !r\.reported\[s\] \|\| !r\.decide\(s\) \{/\tif !r.decide(s) {/' \
+    "${t_internal[@]}"
+control "the deletion promotes a discarded scope directive" internal/scopesite.go \
+    's/\tif !s\.redundant\(\) \|\| s\.dir\.HasExtraScope \{/\tif !s.redundant() {/' \
     "${t_internal[@]}"
 control "the deletion hands a declaration to a shared directive surplus judges" internal/scopesite.go \
-    's/\tif surplusReads && s\.restatesOuter \{/\tif false \&\& surplusReads \&\& s.restatesOuter {/' \
+    's/\t\t\tif surplusReads && outer\.dir\.Scope == scope\.Shared \{/\t\t\tif false \&\& surplusReads \&\& outer.dir.Scope == scope.Shared {/' \
     "${t_internal[@]}"
 # The guards of the deletion that read uses.
 control "the deletion moves a boundary report" internal/scopesite.go \
