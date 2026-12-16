@@ -10,12 +10,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 export DECLSCOPE_LEAN_MODEL="$PWD/proof/.lake/build/bin/declscopemodel"
-failed=0
 
 # DECLSCOPE_CONTROLS_SHARD=k/n runs only the controls whose place in this file
 # is k modulo n, counting from 1, so n runs, one per k, run each control
-# once. Each control edits a file in place, so shards run in parallel
-# only in checkouts of their own, as CI's jobs are. Unset, all run.
+# once. Unset, all run.
 shard=${DECLSCOPE_CONTROLS_SHARD:-1/1}
 if ! [[ $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
     echo "DECLSCOPE_CONTROLS_SHARD is $shard, not k/n with 1 <= k <= n, such as 2/4" >&2
@@ -26,8 +24,26 @@ place=0 ran=0
 # DECLSCOPE_CONTROLS_FILTER, a bash regex, runs only the controls of the shard whose
 # name, file, bug or command it matches, such as finding\.go|Main\.lean.
 filter=${DECLSCOPE_CONTROLS_FILTER:-}
+# DECLSCOPE_CONTROLS_JOBS is how many controls on Go files run at once. The
+# default is the number of CPUs.
+jobs_max=${DECLSCOPE_CONTROLS_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+if ! [[ $jobs_max =~ ^[1-9][0-9]*$ ]]; then
+    echo "DECLSCOPE_CONTROLS_JOBS is $jobs_max, not a positive number" >&2
+    exit 2
+fi
+
+# Each control writes its outcome to a file named by its place, and the outcomes
+# are printed in the order of this file once all have run.
+work=$(mktemp -d)
 
 # control [--lean] <name> <file> <perl substitution> <command that must fail>
+#
+# A bug in a Go file is never written to the checkout. The edited copy reaches
+# the go command through -overlay, set in GOFLAGS so that the go commands the
+# tests start build it too. So controls on Go files run in parallel.
+#
+# A bug in any other file is written in place, so it runs alone: the running
+# controls finish first, and later ones wait for it.
 #
 # With --lean, the bug is in the Lean model. declscopemodel is built with it,
 # and the bug must still build, so that the command catches it, not lake
@@ -50,41 +66,74 @@ control() {
         lean=true
         shift
     fi
-    local name="$1" file="$2" subst="$3"
-    shift 3
+    if ! $lean && [[ $2 == *.go ]]; then
+        while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do
+            sleep 0.2
+        done
+        overlay_control "$@" >"$work/$place" 2>&1 &
+    else
+        wait
+        in_place_control "$lean" "$@" >"$work/$place" 2>&1
+    fi
+}
+
+# seed <name> <file> <perl substitution> <copy> writes the file with the bug to
+# copy. It prints why the control proves nothing when the bug does not apply.
+seed() {
+    local name="$1" file="$2" subst="$3" copy="$4" unmatched
     if [ ! -f "$file" ]; then
         echo "BROKEN $name: no file $file"
-        failed=1
-        return
+        return 1
     fi
-    local backup unmatched
-    backup=$(mktemp)
-    cp "$file" "$backup"
-    pending_file=$file pending_backup=$backup
+    cp "$file" "$copy"
     unmatched=$(unmatched_clause "$file" "$subst")
-    perl -0pi -e "$subst" "$file"
-    if cmp -s "$file" "$backup"; then
+    perl -0pi -e "$subst" "$copy"
+    if cmp -s "$file" "$copy"; then
         echo "INCONCLUSIVE $name: the bug no longer applies to $file"
-        failed=1
+        return 1
     elif [ -n "$unmatched" ]; then
         echo "INCONCLUSIVE $name: part of the bug no longer applies to $file: $unmatched"
-        failed=1
-    elif $lean && ! rebuild_lean; then
-        echo "BROKEN $name: the Lean model doesn't build with the bug, so lake build catches it, not the check"
-        failed=1
-    elif [[ $file == *.go ]] && ! go test -tags leanmodel -count=1 -run "^\$" "./$(dirname "$file")" >/dev/null 2>&1; then
+        return 1
+    fi
+}
+
+overlay_control() {
+    local name="$1" file="$2" subst="$3"
+    shift 3
+    local dir copy
+    dir=$(mktemp -d "$work/overlay.XXXXXX")
+    copy="$dir/$(basename "$file")"
+    seed "$name" "$file" "$subst" "$copy" || return
+    printf '{"Replace":{"%s":"%s"}}\n' "$PWD/$file" "$copy" >"$dir/overlay.json"
+    export GOFLAGS="${GOFLAGS:+$GOFLAGS }-overlay=$dir/overlay.json"
+    if ! go test -tags leanmodel -count=1 -run "^\$" "./$(dirname "$file")" >/dev/null 2>&1; then
         echo "BROKEN $name: the bug doesn't compile, so the compiler catches it, not the check"
-        failed=1
     elif "$@" >/dev/null 2>&1; then
         echo "MISSED $name: the check passed with the bug seeded"
-        failed=1
+    else
+        echo "caught $name"
+    fi
+}
+
+in_place_control() {
+    local lean="$1" name="$2" file="$3" subst="$4"
+    shift 4
+    local seeded
+    seeded=$(mktemp "$work/seeded.XXXXXX")
+    seed "$name" "$file" "$subst" "$seeded" || return
+    pending_file=$file pending_backup=$(mktemp "$work/backup.XXXXXX")
+    cp "$file" "$pending_backup"
+    cp "$seeded" "$file"
+    if $lean && ! rebuild_lean; then
+        echo "BROKEN $name: the Lean model doesn't build with the bug, so lake build catches it, not the check"
+    elif "$@" >/dev/null 2>&1; then
+        echo "MISSED $name: the check passed with the bug seeded"
     else
         echo "caught $name"
     fi
     restore_pending
     if $lean && ! rebuild_lean; then
         echo "BROKEN $name: the Lean model doesn't build once $file is restored"
-        failed=1
     fi
 }
 
@@ -110,18 +159,23 @@ unmatched_clause() {
 
 rebuild_lean() { (cd proof && lake build declscopemodel >/dev/null 2>&1); }
 
-# restore_pending puts back the file a control is editing. The trap runs it when
-# the script stops, so an interrupted run leaves no bug seeded.
+# restore_pending puts back the file a control edits in place. The trap runs it
+# when the script stops, so an interrupted run leaves no bug seeded.
 pending_file= pending_backup=
 restore_pending() {
     if [ -n "$pending_file" ]; then
         cp "$pending_backup" "$pending_file"
-        rm -f "$pending_backup"
         pending_file= pending_backup=
     fi
 }
-trap restore_pending EXIT
-trap 'restore_pending; exit 130' INT TERM
+cleanup() {
+    restore_pending
+    if [ -n "$work" ] && [ -d "$work" ]; then
+        rm -r -- "$work"
+    fi
+}
+trap cleanup EXIT
+trap 'kill $(jobs -p) 2>/dev/null; wait; cleanup; exit 130' INT TERM
 
 # Each control names the packages whose Go tests must catch its bug: the one
 # the bug is in (t_internal also holds the small packages internal builds on),
@@ -559,11 +613,20 @@ control "collect counts no test file with the test files" internal/collect.go \
 control "the report widens a type whose fix is withheld" internal/report.go \
     's/\t\t\tif f\.widens\(t\) \{/\t\t\tif f.rule == rule.Boundary \&\& t.kind == kindType {/' \
     "${t_internal[@]}"
-echo
+wait
 if [ "$ran" -eq 0 ]; then
     echo "no control ran in shard $shard" >&2
     exit 2
 fi
+failed=0
+for ((p = 1; p <= place; p++)); do
+    [ -f "$work/$p" ] || continue
+    cat "$work/$p"
+    if [ ! -s "$work/$p" ] || grep -qv '^caught ' "$work/$p"; then
+        failed=1
+    fi
+done
+echo
 if [ "$failed" -ne 0 ]; then
     echo "$ran controls ran, and at least one is not caught"
     exit 1
