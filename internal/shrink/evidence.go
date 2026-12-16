@@ -23,10 +23,12 @@ import (
 // evidence is everything the module says about who uses what. Every map is
 // keyed by keyOf, so the variants of one package agree on a declaration.
 //
-// Each is one reach path from proof/Declscope/Shrink.lean: outside and extTest are the
-// Outside variable, satisfied is staticSatisfaction, exposed is exposed,
-// escaped is Escapes (read as a use), guessed is the Guessed doubt, and
-// generated is generatedRef.
+// Each map records one reach or doubt path: outside and extTest record uses
+// from another package or external tests, satisfied records static interface
+// satisfaction, exposed records exposure through an exported signature,
+// escaped records interface/type escapes (read as a use), guessed records
+// guessed unkeyed-literal doubt, and generated records references in generated
+// files.
 //
 //declscope:shared // the core judges from it, and rename.go reads its sites
 type evidence struct {

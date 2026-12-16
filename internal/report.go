@@ -24,12 +24,13 @@ type pendingReport struct {
 // already going to be written by the fix on its type, in the same run.
 //
 // Every fix is decided against the pre-fix source and none of them can see the
-// others, so two can converge — the shape proof/Declscope/RenameReserved.lean already
-// models for renames. A directive inserted on a type reaches the type's
+// others, so two can collide, as renames can through reserved names. A directive
+// inserted on a type reaches the type's
 // members, which leaves a directive inserted on a member in the same run
-// binding nothing: the unused rule then reports what -fix just wrote, and a
-// second -fix does not clear it, because that rule carries no fix. The wider
-// insertion wins and the narrower one is dropped.
+// binding nothing: the unused rule then reports what -fix just wrote, and
+// under unused: loose a second -fix cannot clear it (and even under strict,
+// the first run must not emit a new diagnostic). The wider insertion wins and
+// the narrower one is dropped.
 //
 // Only the fix is dropped, never the diagnostic. The member really is reached
 // from another namespace, and it says so whether or not the author applies the

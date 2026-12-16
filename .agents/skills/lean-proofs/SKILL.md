@@ -1,43 +1,48 @@
 ---
 name: lean-proofs
-description: "Write or change the Lean proofs in declscope's proof/ directory. Read before adding a theorem, changing a definition that Main.lean exposes, changing a Go gate that a leanmodel test holds to the model (qualifyFindingFires, qualifyFindingApplies, boundaryFindingFires, checkSurplus, bindAtScopeSite, boundaryFindingFixOffered, subsumedByReport, surplusNarrowedByTypeFix, the config resolve and File.Apply, Options.Skips, CancelledAbove, NearestOnly, judgeAtScopeSite, reportUnusedScopeSites, scopesiteRemovals.decide, reportUnusedIgnores, silencedByFileIgnore, computeSurplus, computeSurplusDeclarations), reviewing a PR that changes proof/, or answering whether the proofs are enough."
+description: "Write or change the Lean proofs in declscope's proof/ directory. Read before adding a theorem, changing a definition that Main.lean exposes, changing Go code that a leanmodel differential test holds to a model (selectionsFree in internal/rename.go; run.judge, run.settle, run.carrierRoots, run.typesCarried, run.judgeSets, renameClaims, and reach.ByName in internal/shrink/), reviewing a PR that changes proof/, or answering whether the proofs are enough."
 ---
 
 # Proofs that carry weight
 
-`proof/verify.sh` checks the mechanics: every file is imported and built, no escape hatch such as `sorry`, `axiom`, `native_decide` or `implemented_by` is used, and every theorem rests on the standard axioms only. `Axioms.lean` must list every theorem: rerun `./theorems.sh` into it after adding one. `theorems.sh` lists each line that starts with `theorem <name>`, so never start a doc-comment line with that word. This skill covers what no script can judge, which is whether a theorem says anything.
+`proof/verify.sh` checks the mechanics: every file under `proof/Declscope/` is imported in `Declscope.lean` and built, no escape hatch such as `sorry`, `axiom`, `native_decide`, `unsafe`, `implemented_by`, or `extern` is used, and every public theorem rests on Lean's standard axioms only. `Axioms.lean` must list every public `theorem`: rerun `./theorems.sh` into it after adding, removing, or renaming one. `theorems.sh` matches lines starting with `theorem <name>` or `private theorem <name>` (omitting `private` helpers from `Axioms.lean` while checking them transitively through public theorems), so never start a doc-comment line with `theorem `. This skill covers what no script can judge: what belongs in Lean, and whether a theorem says anything.
 
-The proofs replaced the FSL specs that were in `spec/` ([#445](https://github.com/mpyw/declscope/issues/445)). The specs stay readable in git history at `0a53b00`.
+The proofs replaced the broader FSL specs that were in `spec/` ([#445](https://github.com/mpyw/declscope/issues/445)). The specs stay readable in git history at `0a53b00`.
 
-## Port the gate, and name the Go function
+## Keep Lean for unbounded algorithmic invariants
 
-Each verdict in the model is a port of one Go function, named in its doc comment: `Naming.Input.fires` is `qualifyFindingFires`, `Naming.Input.applies` is `qualifyFindingApplies`, `BoundaryOff.Input.boundaryFires` is `boundaryFindingFires`, `BoundaryOff.Input.surplusFires` is `checkSurplus`, `Scope.Input.scope` is `bindAtScopeSite`, `Scope.Run.typeFixOffered` is `boundaryFindingFixOffered` on a type, `Scope.Run.memberGate` is `boundaryFindingFixOffered` and `subsumedByReport` on a member, `Scope.Run.narrowable` is `surplusNarrowedByTypeFix`, `Config.pick` and `Config.vocabulary` are `File.Apply` down the chain that `resolve` in `internal/config` reads, `Filter.Options.skips` and `cancelledAbove` are `Options.Skips` and `Options.CancelledAbove`, `Unused.Site.unused` is `judgeAtScopeSite` and `reportUnusedScopeSites`, `Unused.Removal.offered` and `Unused.Layout.offers` are `scopesiteRemovals.decide`, `UnusedIgnore.reported` is `reportUnusedIgnores` and `silencedByFileIgnore`, and `Surplus.looseFires`, `Surplus.strictFires` and `Surplus.Layout.fix` are `computeSurplus` and `computeSurplusDeclarations`. When the Go gate is spread over several call sites, extract it into one function first, so that the test can call the same function the analyzer calls. Don't change a ported definition to make a proof easier. Prove a lemma about it instead.
+Finite rule-switch gates, config inheritance tables, and whole-package `-fix` convergence are tested directly in Go (unit tests, golden fixtures, and `internal/whole_test.go`). Reserve `proof/` for properties over unbounded inputs—arbitrary package graphs, arbitrary numbers of declarations or holders, fixed-point termination, and order independence—that finite tests cannot exhaust:
+
+| Module | Go code modeled | Core unbounded properties |
+| --- | --- | --- |
+| `ShrinkSettle.lean` | `run.settle`, `run.carrierRoots`, `run.typesCarried`, `run.judgeSets` (`internal/shrink/shrink.go`), `reach.ByName` (`internal/shrink/reach/reach.go`) | Fixed-point termination (`settle_closed`), greatest/order-independent fixed point (`settle_greatest`), tightness (`settle_tight`), two-run settling (`second_run_fixes_nothing`), const-set atomicity (`sets_stay_whole`), no kept carrier hands out a fixed type (`nothing_hands_out_a_fixed_type`) |
+| `ShrinkClaim.lean` | `run.judge` (`internal/shrink/shrink.go`), `renameClaims` (`internal/shrink/rename.go`) | Loop termination in `3n + 1` steps (`claims_end`), disjoint applied names (`applied_never_share_a_name`), un-released losers stay taken (`second_run_keeps_losers`), conditional two-run agreement (`second_run_agrees`) |
+| `RenameSelections.lean` | `selectionsFree` (`internal/rename.go`) | Selector and name-by-name method-set preservation plus no duplicate depth-0 declaration across arbitrary holders and depths (`guard_sound`) |
+
+Don't change a ported definition to make a proof easier. Prove a lemma about it instead, and mark internal proof helpers `private theorem` so `Axioms.lean` tracks the meaningful public claims.
 
 ## Say what the model leaves out
 
-The inputs are finite enums, and each stands for something richer in Go: `InName` for what `namespace.Contains` and the vocabulary answer, `manyNonTest` for a namespace count above one, `guardPasses` for all of `safeToRename`. Say so in the file's doc comment. A fact about the Go code that the model assumes, such as the count with the test files never being the smaller one (`Naming.Input.Valid`), is a stated hypothesis. Name what would check it.
+Every model abstracts away details of Go. State those boundaries explicitly in the file's module docstring, and cover the gaps with Go regression tests:
 
-## State claims for all inputs, not by example
-
-The FSL specs checked a claim on reachable states, and showed a firing with a `reachable` witness. In Lean state the claim for every input: an independence claim is an equality between the verdict and the verdict with one input changed (`nonTest_ignores_testFiles`), and a widening claim is an implication (`mode_widens`). Such a theorem needs no witness to be non-vacuous. The differential test shows that the verdicts fire.
-
-Don't port a claim that restates the definition. When a verdict takes no input for a switch, its type already says it ignores the switch: the naming verdict reads neither `rules.boundary` nor `rules.surplus`, so no theorem says so, and `TestNamingAgreesWithLean` checks the Go side under every value of both.
+- `ShrinkSettle.lean`: identifies const sets by their type's index (at most one set per type), whereas Go creates one `*constSet` per `const` block; does not model ignore/baseline suppression.
+- `ShrinkClaim.lean`: models clashes by equality of package-scope name classes (`Option Nat`, with `none` for methods), whereas Go's member renames check non-transitive holder-set intersections; `second_run_agrees` is conditional on every loser's name being taken by a standing fix (released losers that lose again fall outside the hypothesis).
+- `RenameSelections.lean`: tied only to `selectionsFree` in `internal/rename.go` (unexported-to-unexported), not `internal/shrink/rename.go`; omits pointer-vs-value method sets, signatures, and interface type constraints; existing `new`-name selector preservation holds vacuously on affected holders because the guard forbids any existing `new` member there.
 
 ## Pair a rejected rule with its counterexample
 
-When a design rejected a rule, define the rule and prove, on one concrete input, that it fails the theorem the current rule meets (`prefix_rule_rejected`, `nonTestCount_rule_rejected` for #443, `withTestsCount_rule_rejected`, `coupled_rule_rejected`). A rule without its counterexample is a rule that a reader can't tell from a guess.
+When a design rejected an alternative rule (for example dropping a guard check, releasing a loser twice, or following a fixed method during settling), define the alternative and prove a concrete counterexample (`*_rule_rejected`). A rule without its counterexample is a rule that a reader can't tell from a guess.
 
 ## Test both sides
 
 | Link | Compared with | Test |
 | --- | --- | --- |
-| The proofs | The model, for every input | `proof/verify.sh` |
-| The model | The Go gates, on every input of the model's table that Go structures can hold | `internal/lean_*_test.go` (each in the namespace of what it tests, with the shared helpers in `internal/lean_test.go`) and `internal/config/leanmodel_test.go`, build tag `leanmodel`, through `declscopemodel` (`proof/Main.lean`). The config tests write each row as config files on disk and call `resolve`. The unused and surplus tests write each row as Go source and run the analyzer over it, one pass per variant of the package |
+| The proofs | The models, for unbounded inputs | `proof/verify.sh` |
+| `RenameSelections` | `internal/rename.go:selectionsFree`, over all 1,008 valid rows of `RenameSelections.Row.all` | `internal/lean_rename_test.go` (`TestRenameSelectionsAgreesWithLean`, build tag `leanmodel`) |
+| `ShrinkSettle` + `ShrinkClaim` | `shrink.Run` → `shrink.Apply` → `shrink.Run`, over 600 fixed pseudo-random rows of `ShrinkClaim.table` | `internal/shrink/lean_judge_test.go` (`TestShrinkJudgeAgreesWithLean`, build tag `leanmodel`) |
 
-`Main.lean` prints the model's table, every input once. The Go test checks that it read the whole product, with no input twice, and writes each input as Go structures every way that can hold it: each kind of declaration, each switch the verdict must not read, each realization of a place of the namespace, the vocabulary included. An input no Go declaration holds, such as an exported `main`, is counted and logged, and a floor fails the test when a kind or a place of the namespace is never written. A missing model binary fails the test.
-
-`scripts/controls.sh` seeds a bug that each check must catch: in the Go gates, in what `Main.lean` prints, and in the Lean port where a theorem pins it. A bug in the model that the proofs pin fails `lake build`, so seed the one the proofs hold for any value of, such as what `Main.lean` prints. Run controls one at a time in one tree, and check `git status` afterwards.
+`proof/Main.lean` exposes `rename-selections` and `shrink-judge`. Both differential tests require `DECLSCOPE_LEAN_MODEL` to point to the built `declscopemodel` binary (`cd proof && lake build`) and fail if it is unset. Keep both test files clean under `golangci-lint run --build-tags leanmodel ./...`, `GOFLAGS=-tags=leanmodel go run ./cmd/declscope shrink`, and `GOFLAGS=-tags=leanmodel go run ./cmd/declscope -config .declscope-strict.yaml ./...`.
 
 ## What Lean can't reach
 
-Lean proves facts about the model. Whether the model matches the gates is settled by the `leanmodel` tests, on the inputs they write. Whether the gates' inputs are right (the namespace counts in `internal/collect.go`, how the collector builds each declaration's chain of directives, the crossings, what `computeSurplus` can see) and how `report` composes the gates of one run are the subject of later steps of #445 and of the analyzer's own tests. When someone asks whether the proofs are enough, answer for each link, and say which one covers each claim.
+Lean proves facts about the models. Whether the models match Go is checked by the two `leanmodel` differential tests on their enumerated or sampled inputs (`1,008` rows for `RenameSelections`, `600` fixed pseudo-random rows for `ShrinkClaim`). Everything outside those models—Go AST/type collection, build-tag exclusions, non-transitive member clashes, multiple const blocks per type, multi-rule analyzer `-fix` convergence—is verified by Go tests, fixtures, and `internal/whole_test.go`. When someone asks whether the proofs are enough, answer for each link and name which check covers each claim.

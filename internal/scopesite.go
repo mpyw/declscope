@@ -83,12 +83,11 @@ type scopeSite struct {
 	reached bool
 	needed  bool
 
-	// outers are the directives that would supply the scope of what takes it
-	// from this one, were this one deleted. restatesOuter records that one of
-	// them names the same scope, which a deletion would hand the declaration
-	// to as a new dependent.
-	outers        []token.Pos
-	restatesOuter bool
+	// outerChains holds, for each declaration that takes its scope from this
+	// directive, the stated directives further out in its chain (nearest
+	// first). A deletion skips any outer directive that this same run deletes
+	// and checks the first surviving one it would hand the declaration to.
+	outerChains [][]token.Pos
 }
 
 // scopeSite returns the accounting entry for a scope directive, keyed by where
@@ -220,9 +219,14 @@ func (c *collection) judgeAtScopeSite(opts Options, name string, chain []directi
 		}
 		first = &chain[i]
 		s.taken = true
-		if next, ok := nextScopeSite(chain[i+1:]); ok {
-			s.outers = append(s.outers, next.ScopePos)
-			s.restatesOuter = s.restatesOuter || next.Scope == d.Scope
+		var outers []token.Pos
+		for _, o := range chain[i+1:] {
+			if o.HasScope {
+				outers = append(outers, o.ScopePos)
+			}
+		}
+		if len(outers) > 0 {
+			s.outerChains = append(s.outerChains, outers)
 		}
 	}
 }
@@ -280,7 +284,11 @@ func (c *collection) reportUnusedScopeSites(pass *analysis.Pass, opts Options, w
 	})
 	var removals *scopesiteRemovals
 	if strict {
-		removals = &scopesiteRemovals{c: c, pass: pass, opts: opts, widened: widened, unused: unused}
+		reported := make(map[*scopeSite]bool, len(sites))
+		for _, s := range sites {
+			reported[s] = true
+		}
+		removals = &scopesiteRemovals{c: c, pass: pass, opts: opts, widened: widened, unused: unused, reported: reported}
 	}
 	for _, s := range sites {
 		redundant := strict && s.redundant()
@@ -354,7 +362,8 @@ func messageOfScopeSite(s *scopeSite, redundant bool) string {
 
 // rewordedAtScopeSite reports whether narrowing the declarations in narrowed
 // would change the unused report on d, a directive that binds nothing and so
-// is reported whenever the rule is on.
+// is reported whenever the rule is on, or on any surviving redundant outer
+// //declscope:shared directive in d's chain.
 //
 // A narrowed declaration that took d's scope states //declscope:private
 // instead: it leaves the names on the report and joins what overrides d. What
@@ -369,10 +378,12 @@ func (c *collection) rewordedAtScopeSite(opts Options, d directive.Decl, narrowe
 	s := c.scopeSite(d)
 	after := *s
 	after.decls, after.taken = nil, false
+	anyNarrowed := false
 	for _, t := range c.targets {
 		switch {
 		case t.boundBy.ScopePos != d.ScopePos:
 		case narrowed[t]:
+			anyNarrowed = true
 			after.shadowed, after.overridden = true, true
 		default:
 			after.taken = true
@@ -382,7 +393,49 @@ func (c *collection) rewordedAtScopeSite(opts Options, d directive.Decl, narrowe
 		}
 	}
 	redundant := opts.Unused.ReportsRedundant() && s.redundant()
-	return messageOfScopeSite(s, redundant) != messageOfScopeSite(&after, redundant)
+	if messageOfScopeSite(s, redundant) != messageOfScopeSite(&after, redundant) {
+		return true
+	}
+	if !anyNarrowed || !opts.Unused.ReportsRedundant() || s.dir.Scope != scope.Shared {
+		return false
+	}
+	// Under unused: strict, narrowing a declaration beneath s introduces
+	// //declscope:private, flipping overridden on any enclosing //declscope:shared
+	// directive. If that outer directive is reported and survives this run, its
+	// unused wording would change. Walk each chain from outermost to innermost
+	// so survival propagates through enclosing shared directives.
+	hasUnusedIgnore := func(ignores []directive.Ignore) bool {
+		return slices.ContainsFunc(ignores, func(ig directive.Ignore) bool { return ig.Covers(rule.Unused) })
+	}
+	hasSurplusIgnoredTaker := func(pos token.Pos) bool {
+		return slices.ContainsFunc(c.targets, func(t *target) bool {
+			return t.boundBy.HasScope && t.boundBy.ScopePos == pos && c.ignoreWouldSilence(t, rule.Surplus)
+		})
+	}
+	for _, chain := range s.outerChains {
+		survivingShared := false
+		for j := len(chain) - 1; j >= 0; j-- {
+			outer, ok := c.scopes[chain[j]]
+			if !ok || outer.dir.Scope != scope.Shared {
+				continue
+			}
+			ignored := hasUnusedIgnore(outer.dir.Ignores)
+			kept := survivingShared || !outer.redundant() || outer.dir.HasExtraScope || ignored || hasSurplusIgnoredTaker(outer.dir.ScopePos)
+			if !kept {
+				continue
+			}
+			survivingShared = true
+			if !outer.redundant() || outer.overridden || ignored {
+				continue
+			}
+			outerAfter := *outer
+			outerAfter.shadowed, outerAfter.overridden = true, true
+			if messageOfScopeSite(outer, true) != messageOfScopeSite(&outerAfter, true) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // unboundAtScopeSite reports whether giving typ the scope to, as a boundary
@@ -427,31 +480,40 @@ func (c *collection) unboundAtScopeSite(opts Options, typ *target, to scope.Scop
 //     directive is //declscope:private. The field would take the type's new
 //     //declscope:shared instead of the level beyond this one. A
 //     //declscope:shared keeps its scope either way.
+//   - Another valid scope directive (conflicting or duplicate) sits on the
+//     same binding. Deleting the active directive would promote the discarded
+//     one on the next run.
 //   - The directive is //declscope:shared and surplus reads it: a declaration
-//     would join an enclosing directive's dependents, or an ignore answering
-//     the surplus rule covers it and could be left answering nothing.
-//   - The level beyond it is a directive that is reported and keeps its
-//     report. The declaration would join that one, and its report would
-//     change or vanish under an ignore still answering it.
+//     would join a surviving enclosing //declscope:shared directive's
+//     dependents (even if that enclosing directive's own unused report is
+//     silenced by an ignore), or an ignore answering the surplus rule covers
+//     it and could be left answering nothing.
+//   - The first surviving directive beyond it is reported unused and keeps
+//     its report, or is silenced by an ignore while not redundant (so gaining
+//     a declaration would make it bound and leave the ignore answering
+//     nothing).
 //   - The pass does not read every file: the ordinary variant of a package
 //     with in-package tests, or a file the build excludes. A crossing may sit
 //     where it cannot look, and the driver applies what any variant offers.
+type scopesiteRemovalResult struct {
+	edit analysis.TextEdit
+	ok   bool
+}
+
 type scopesiteRemovals struct {
-	c       *collection
-	pass    *analysis.Pass
-	opts    Options
-	widened map[types.Object]bool
-	unused  func(*scopeSite) bool
-	takers  map[token.Pos][]*target
-	memo    map[*scopeSite]bool
+	c        *collection
+	pass     *analysis.Pass
+	opts     Options
+	widened  map[types.Object]bool
+	unused   func(*scopeSite) bool
+	reported map[*scopeSite]bool
+	takers   map[token.Pos][]*target
+	memo     map[*scopeSite]scopesiteRemovalResult
 }
 
 // fix returns the deletion for a strict report, when it may be offered.
 func (r *scopesiteRemovals) fix(s *scopeSite) (analysis.SuggestedFix, bool) {
-	if !r.fixable(s) {
-		return analysis.SuggestedFix{}, false
-	}
-	edit, ok := r.c.scopesiteRemoval(r.pass, s.dir.ScopePos)
+	edit, ok := r.edit(s)
 	if !ok {
 		return analysis.SuggestedFix{}, false
 	}
@@ -461,11 +523,12 @@ func (r *scopesiteRemovals) fix(s *scopeSite) (analysis.SuggestedFix, bool) {
 	}, true
 }
 
-// fixable is the decision, memoized: a directive's answer can depend on the
-// one beyond it, which is asked again for every directive it encloses.
-func (r *scopesiteRemovals) fixable(s *scopeSite) bool {
+// edit returns the text edit deleting s, when s is actually reported in this
+// run, may be deleted, and its comment can be removed from source. Memoized so
+// fix and inner directives walking outerChains agree on whether s goes.
+func (r *scopesiteRemovals) edit(s *scopeSite) (analysis.TextEdit, bool) {
 	if r.memo == nil {
-		r.memo = make(map[*scopeSite]bool)
+		r.memo = make(map[*scopeSite]scopesiteRemovalResult)
 		r.takers = make(map[token.Pos][]*target)
 		for _, t := range r.c.targets {
 			if t.boundBy.HasScope {
@@ -473,23 +536,22 @@ func (r *scopesiteRemovals) fixable(s *scopeSite) bool {
 			}
 		}
 	}
-	if ok, seen := r.memo[s]; seen {
-		return ok
+	if res, seen := r.memo[s]; seen {
+		return res.edit, res.ok
 	}
 	// A cycle is impossible, since an outer directive is always further out,
 	// but a false entry first makes one terminate rather than recurse.
-	r.memo[s] = false
-	ok := r.decide(s)
-	r.memo[s] = ok
-	return ok
+	r.memo[s] = scopesiteRemovalResult{}
+	if !r.reported[s] || !r.decide(s) {
+		return analysis.TextEdit{}, false
+	}
+	ed, ok := r.c.scopesiteRemoval(r.pass, s.dir.ScopePos)
+	r.memo[s] = scopesiteRemovalResult{edit: ed, ok: ok}
+	return ed, ok
 }
 
 func (r *scopesiteRemovals) decide(s *scopeSite) bool {
-	// Only an outer directive can fail this: loose may be what reports it.
-	// One an ignore answers is judged like any other. If it is redundant it
-	// stays redundant, and answered, once it gains a declaration, so nothing
-	// shows; if it is not, this withholds.
-	if !s.redundant() {
+	if !s.redundant() || s.dir.HasExtraScope {
 		return false
 	}
 	// A pass that does not read every file cannot see every crossing, and the
@@ -498,9 +560,6 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 		return false
 	}
 	surplusReads := s.dir.Scope == scope.Shared && r.opts.Surplus.Reports()
-	if surplusReads && s.restatesOuter {
-		return false
-	}
 	for _, t := range r.takers[s.dir.ScopePos] {
 		if r.opts.Boundary.Reports() && t.scope == scope.Private && r.crosses(t) {
 			return false
@@ -512,10 +571,23 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 			return false
 		}
 	}
-	for _, pos := range s.outers {
-		outer, ok := r.c.scopes[pos]
-		if ok && r.unused(outer) && !r.fixable(outer) {
-			return false
+	for _, chain := range s.outerChains {
+		for _, pos := range chain {
+			outer, ok := r.c.scopes[pos]
+			if !ok {
+				continue
+			}
+			if _, deleted := r.edit(outer); deleted {
+				continue
+			}
+			// outer survives this run, so deleting s would hand the taker to it.
+			if surplusReads && outer.dir.Scope == scope.Shared {
+				return false
+			}
+			if r.unused(outer) && (r.reported[outer] || !outer.redundant()) {
+				return false
+			}
+			break
 		}
 	}
 	return true

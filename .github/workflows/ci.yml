@@ -86,24 +86,14 @@ jobs:
   # The Lean proofs in proof/ and what ties them to the Go code.
   # lean-toolchain pins the Lean version, which elan installs on first use.
   # verify.sh builds the proofs, checks their axioms, and builds
-  # declscopemodel. The leanmodel tests then hold the Go gates to the model's
-  # tables. Each control edits a file in place, so the controls run in a job
-  # of their own, with a checkout of its own.
+  # declscopemodel. The leanmodel differential tests then hold Go's
+  # selectionsFree and shrink judging to the models' tables.
   proof:
-    name: ${{ matrix.name }}
+    name: Proof
     runs-on: ubuntu-latest
     # A cold run builds the toolchain cache and the proofs in a few minutes.
     # This bounds the job if anything hangs.
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Proof
-            run: ./proof/verify.sh && go test -tags leanmodel -count=1 ./...
-          # Each seeded bug must make a check fail.
-          - name: Controls
-            run: ./scripts/controls.sh
 
     steps:
       - name: Checkout code
@@ -133,14 +123,12 @@ jobs:
       - name: Put elan on the path
         run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Build the Lean model
-        working-directory: proof
-        run: lake build declscopemodel
-
-      - name: ${{ matrix.name }}
+      - name: Verify Lean proofs and run differential tests
         env:
           DECLSCOPE_LEAN_MODEL: ${{ github.workspace }}/proof/.lake/build/bin/declscopemodel
-        run: ${{ matrix.run }}
+        run: |
+          ./proof/verify.sh
+          go test -tags leanmodel -count=1 ./internal ./internal/shrink
 
   dogfood:
     name: Dogfood

@@ -1,13 +1,11 @@
-//go:build leanmodel
-
-// The generator here writes whole packages for the tests in
-// lean_whole_test.go: several namespaces, files that declare nothing, test
-// files, a generated file, the core, scope directives and uses across files.
-// It also keeps its own account of what it wrote, from which those tests
-// compute what the analyzer reads (the namespace counts, the scopes, the
-// crossings) a second way, without the collector. The tests hold the whole
-// analyzer, run over each package, to the Lean model, so the file joins the
-// core with Run and build.
+// The generator here writes synthetic Go packages for whole_test.go: several
+// namespaces, files that declare nothing, test files, a generated file, the
+// core, file-level and declaration-level scope directives, struct constructors
+// that expose fields without naming their type, foreign methods, and uses
+// across files. It also keeps its own account of what it wrote so
+// TestWholeNamespaceCounts can check collect.go's namespace counts
+// independently. The tests run Run and build directly, so this file joins the
+// core with them.
 //
 //declscope:core
 
@@ -59,9 +57,6 @@ type wholeDecl struct {
 	kind     wholeKind
 	name     string
 	exported bool
-	// inName is where the namespace of the declaration's file sits in its
-	// name, as Naming.InName spells it.
-	inName string
 	// slot is the comment line above the declaration: "doc", or the scope
 	// directive "shared" or "private".
 	slot  string
@@ -69,9 +64,11 @@ type wholeDecl struct {
 	owner *wholeDecl // the type of a field or a method
 	// fields are a type's fields.
 	fields []*wholeDecl
+	// ctor names an optional helper `func <ctor>() <type>` declared in the
+	// type's file so other files can reach a field without spelling the type.
+	ctor string
 	// uses are what a func's body names, or a var's initializer.
 	uses []*wholeDecl
-	line int // set by render
 }
 
 // wholeFile is one file the generator wrote.
@@ -82,7 +79,9 @@ type wholeFile struct {
 	generated bool
 	// named says the namespace comes from //declscope:namespace rather than
 	// the file name.
-	named   bool
+	named bool
+	// scope is an optional file-level scope directive ("", "shared", "private").
+	scope   string
 	imports bool
 	decls   []*wholeDecl
 	// tail are uses written as `var _ = ...` at the end of the file.
@@ -137,9 +136,8 @@ func (g *wholeGen) word() string {
 
 func wholeTitle(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
-// name writes a name for a declaration of ns, and returns where ns sits in it.
-// A member and the core carry no namespace a test reads, so theirs is absent.
-func (g *wholeGen) name(ns *wholeNamespace, exported, member bool) (string, string) {
+// name writes a name for a declaration of ns.
+func (g *wholeGen) name(ns *wholeNamespace, exported, member bool) string {
 	w := g.word()
 	places := []string{"absent"}
 	if !member && !ns.core {
@@ -168,7 +166,7 @@ func (g *wholeGen) name(ns *wholeNamespace, exported, member bool) (string, stri
 	}
 	name = wholeCase(name, exported)
 	g.taken[name] = true
-	return name, place
+	return name
 }
 
 func wholeCase(name string, exported bool) string {
@@ -204,6 +202,13 @@ func (g *wholeGen) fill(f *wholeFile, max int) {
 		f.imports = true
 		return
 	}
+	if !f.ns.core && g.chance(20) {
+		if g.chance(65) {
+			f.scope = "shared"
+		} else {
+			f.scope = "private"
+		}
+	}
 	f.imports = g.chance(15)
 	for range 1 + g.r.IntN(max) {
 		g.decl(f)
@@ -220,18 +225,24 @@ func (g *wholeGen) decl(f *wholeFile) {
 	if k == wholeTest {
 		// A test is exported, and a scope directive on it says nothing.
 		w := g.word()
-		d.exported, d.slot, d.inName, d.name = true, "doc", "absent", "Test"+wholeTitle(w)
+		d.exported, d.slot, d.name = true, "doc", "Test"+wholeTitle(w)
 		if g.chance(40) && !f.ns.core {
-			d.inName, d.name = "inside", d.name+wholeTitle(f.ns.key)
+			d.name += wholeTitle(f.ns.key)
 		}
 	} else {
-		d.name, d.inName = g.name(f.ns, d.exported, false)
+		d.name = g.name(f.ns, d.exported, false)
 	}
 	if k == wholeType {
 		for range g.r.IntN(3) {
 			m := &wholeDecl{kind: wholeField, file: f, owner: d, exported: g.chance(25), slot: g.slot()}
-			m.name, m.inName = g.name(f.ns, m.exported, true)
+			m.name = g.name(f.ns, m.exported, true)
 			d.fields = append(d.fields, m)
+		}
+		if len(d.fields) > 0 && g.chance(40) {
+			d.ctor = "Make" + wholeTitle(d.name)
+			if !d.file.ns.core && d.file.ns.canPrefix {
+				d.ctor = "Make" + wholeTitle(d.file.ns.key) + wholeTitle(d.name)
+			}
 		}
 	}
 	f.decls = append(f.decls, d)
@@ -261,7 +272,7 @@ func (g *wholeGen) method(files []*wholeFile) {
 	}
 	f := hosts[g.r.IntN(len(hosts))]
 	m := &wholeDecl{kind: wholeMethod, file: f, owner: owner, exported: g.chance(25), slot: g.slot()}
-	m.name, m.inName = g.name(f.ns, m.exported, false)
+	m.name = g.name(f.ns, m.exported, false)
 	// A method must not share a name with a field of its type.
 	if slices.ContainsFunc(owner.fields, func(x *wholeDecl) bool { return x.name == m.name }) {
 		return
@@ -385,7 +396,9 @@ func (g *wholeGen) uses() {
 	}
 }
 
-// expr writes a use of d as an expression.
+// expr writes a use of d as an expression. When d is a field whose type has a
+// constructor helper, the use goes through the constructor so the caller does
+// not also spell the type's name.
 func (d *wholeDecl) expr() string {
 	switch d.kind {
 	case wholeFunc, wholeTest:
@@ -393,6 +406,9 @@ func (d *wholeDecl) expr() string {
 	case wholeType:
 		return d.name + "{}"
 	case wholeField:
+		if d.owner.ctor != "" {
+			return d.owner.ctor + "()." + d.name
+		}
 		return d.owner.name + "{}." + d.name
 	case wholeMethod:
 		return d.owner.name + "{}." + d.name + "()"
@@ -401,15 +417,7 @@ func (d *wholeDecl) expr() string {
 	}
 }
 
-// used is what a use of d names: a field and a method name their type too.
-func (d *wholeDecl) used() []*wholeDecl {
-	if d.owner != nil {
-		return []*wholeDecl{d, d.owner}
-	}
-	return []*wholeDecl{d}
-}
-
-// render writes every file, and records the line of each declaration.
+// render writes every file of the package.
 func (p *wholePackage) render() map[string]string {
 	out := make(map[string]string, len(p.files))
 	for _, f := range p.files {
@@ -419,7 +427,7 @@ func (p *wholePackage) render() map[string]string {
 }
 
 func (f *wholeFile) render() string {
-	var s leanSource
+	var s fixtureSource
 	switch {
 	case f.generated:
 		s.add("// Code generated by the whole-package test. DO NOT EDIT.")
@@ -429,6 +437,9 @@ func (f *wholeFile) render() string {
 		s.add("//declscope:namespace " + f.ns.key)
 	default:
 		s.add("// The whole-package test wrote this file.")
+	}
+	if !f.generated && f.scope != "" {
+		s.add("//declscope:" + f.scope)
 	}
 	s.add("")
 	s.add("package p")
@@ -443,11 +454,6 @@ func (f *wholeFile) render() string {
 			s.add(indent + "//declscope:" + d.slot)
 		}
 	}
-	// at adds a declaration's line and returns its number.
-	at := func(line string) int {
-		s.mark("decl", line)
-		return s.marks["decl"]
-	}
 	body := func(d *wholeDecl) {
 		for _, u := range d.uses {
 			s.add("\t_ = " + u.expr())
@@ -460,30 +466,34 @@ func (f *wholeFile) render() string {
 		slot(d, "")
 		switch d.kind {
 		case wholeFunc, wholeTest:
-			d.line = at(fmt.Sprintf("func %s() int {", d.name))
+			s.add(fmt.Sprintf("func %s() int {", d.name))
 			body(d)
 		case wholeMethod:
-			d.line = at(fmt.Sprintf("func (%s) %s() int {", d.owner.name, d.name))
+			s.add(fmt.Sprintf("func (%s) %s() int {", d.owner.name, d.name))
 			body(d)
 		case wholeVar:
 			init := "1"
 			for _, u := range d.uses {
 				init += " + " + u.expr()
 			}
-			d.line = at(fmt.Sprintf("var %s = %s", d.name, init))
+			s.add(fmt.Sprintf("var %s = %s", d.name, init))
 		case wholeConst:
-			d.line = at(fmt.Sprintf("const %s = 1", d.name))
+			s.add(fmt.Sprintf("const %s = 1", d.name))
 		case wholeType:
 			if len(d.fields) == 0 {
-				d.line = at(fmt.Sprintf("type %s struct{}", d.name))
-				continue
+				s.add(fmt.Sprintf("type %s struct{}", d.name))
+			} else {
+				s.add(fmt.Sprintf("type %s struct {", d.name))
+				for _, m := range d.fields {
+					slot(m, "\t")
+					s.add(fmt.Sprintf("\t%s int", m.name))
+				}
+				s.add("}")
 			}
-			d.line = at(fmt.Sprintf("type %s struct {", d.name))
-			for _, m := range d.fields {
-				slot(m, "\t")
-				m.line = at(fmt.Sprintf("\t%s int", m.name))
+			if d.ctor != "" {
+				s.add("")
+				s.add(fmt.Sprintf("func %s() %s { return %s{} }", d.ctor, d.name, d.name))
 			}
-			s.add("}")
 		}
 	}
 	for _, u := range f.tail {

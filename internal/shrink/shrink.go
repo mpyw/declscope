@@ -1,6 +1,6 @@
 // Package shrink finds the exported declarations of internal packages that
 // nothing outside their package uses, and unexports them. It backs declscope
-// shrink, and proof/Declscope/Shrink.lean is its model.
+// shrink.
 //
 // The analyzer cannot answer this question. It sees one package, and an
 // importer might use any exported name. Inside internal/ the import rule

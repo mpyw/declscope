@@ -7,11 +7,14 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+
+	"github.com/mpyw/declscope/internal/rule"
 )
 
 // TestSurplusCountsAGuessAsReach pins that a field an unkeyed literal may
@@ -102,4 +105,72 @@ func surplusFindingsOf(t *testing.T, paths []string, guessed bool) int {
 		t.Fatal("the pass is blind, so surplus judges nothing")
 	}
 	return len(s.findings)
+}
+
+// TestSurplusNarrowedByTypeFix pins which members a type's boundary fix
+// narrows under strict surplus: only unexported, unreached members whose line
+// holds no excused name (neither exported nor reached), and nothing at all in
+// a pass that cannot see every file (unseen test, build-excluded file, or
+// non-Go file).
+func TestSurplusNarrowedByTypeFix(t *testing.T) {
+	userSrc := `package p
+
+type userRec struct {
+	local int
+	Public int
+	samePub, Exported int
+	sameCross, crossed int
+}
+
+func makeUserRec() userRec { return userRec{} }
+`
+	orderSrc := `package p
+
+var _ = makeUserRec().crossed
+`
+	narrowed := func(t *testing.T, extra map[string]string) []string {
+		t.Helper()
+		files := map[string]string{"user.go": userSrc, "order.go": orderSrc}
+		for k, v := range extra {
+			files[k] = v
+		}
+		pass := fixturePass(t, t.TempDir(), files, []string{"order.go", "user.go"})
+		opts := DefaultOptions()
+		opts.Surplus = rule.SurplusModeStrict
+		c := collectFiles(pass, opts)
+		c.collectTargets(pass, opts)
+		c.collectRefs(pass)
+		typ := c.byObj[pass.Pkg.Scope().Lookup("userRec")]
+		if typ == nil {
+			t.Fatal("userRec is not a target")
+		}
+		var names []string
+		for _, m := range c.surplusNarrowedByTypeFix(pass, opts, typ) {
+			names = append(names, m.name())
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	t.Run("full pass narrows only unexcused unexported lines", func(t *testing.T) {
+		got := narrowed(t, nil)
+		want := []string{"userRec.local"}
+		if !slices.Equal(got, want) {
+			t.Errorf("narrowed = %v, want %v", got, want)
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+	}{
+		{"unseen in-package test", map[string]string{"order_test.go": "package p\n"}},
+		{"build-excluded file", map[string]string{"gen.go": "//go:build ignore\n\npackage p\n\nvar x = 1\n"}},
+		{"non-Go file", map[string]string{"asm.s": "TEXT ·f(SB),0,$0-0\n\tRET\n"}},
+	} {
+		t.Run("blind pass: "+tc.name, func(t *testing.T) {
+			if got := narrowed(t, tc.extra); len(got) != 0 {
+				t.Errorf("narrowed = %v, want none in blind pass", got)
+			}
+		})
+	}
 }

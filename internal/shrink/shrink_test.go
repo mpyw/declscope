@@ -2,6 +2,7 @@ package shrink_test
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	modzip "golang.org/x/mod/zip"
 
 	"github.com/mpyw/declscope/internal/baseline"
+	"github.com/mpyw/declscope/internal/rule"
 	"github.com/mpyw/declscope/internal/shrink"
 )
 
@@ -73,6 +75,14 @@ func shrinkCheckWith(t *testing.T, dir string, baselines shrink.Baselines) []shr
 	findings := res.Findings
 	wants := shrinkWants(t, abs)
 	for _, f := range findings {
+		if f.Rule == rule.Overexported {
+			if (len(f.Fix) > 0) == (f.Withheld != "") {
+				t.Errorf("%s:%d %s: Fix len=%d and Withheld=%q must be mutually exclusive", f.Pos.Filename, f.Pos.Line, f.Name, len(f.Fix), f.Withheld)
+			}
+			if f.TestOnly && (len(f.Fix) > 0 || f.Withheld == "") {
+				t.Errorf("%s:%d %s: TestOnly finding must withhold its fix (Fix=%d, Withheld=%q)", f.Pos.Filename, f.Pos.Line, f.Name, len(f.Fix), f.Withheld)
+			}
+		}
 		at := f.Pos.Filename + ":" + strconv.Itoa(f.Pos.Line)
 		re, ok := wants[at]
 		if !ok {
@@ -690,6 +700,333 @@ func TestApplyFailures(t *testing.T) {
 	for _, name := range []string{"missing.go", "unreadable.go", "readonly.go"} {
 		if err := shrink.Apply(edit(name)); err == nil {
 			t.Errorf("%s: the fix was reported applied", name)
+		}
+	}
+}
+
+// shrinkWriteModule creates a temporary module on disk and returns its
+// symlink-resolved directory.
+func shrinkWriteModule(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, src := range files {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// TestShrinkConstrainedNearNegative pins that neededWithoutConstrained checks
+// reachability of build-constrained files: when a member is used only
+// implicitly (interface escape, so evidence.everywhere is false), an unrelated
+// constrained package does not keep its ignore alive, whereas a constrained
+// package importing the target package does.
+func TestShrinkConstrainedNearNegative(t *testing.T) {
+	base := map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"internal/a/a.go": `package a
+
+type Box struct {
+	//declscope:ignore overexported
+	F int
+}
+`,
+		// Escapes Box into an interface from an unconstrained file: usedImplicitly
+		// is true while evidence.everywhere stays false, so neededWithoutConstrained
+		// reaches the constrainedNear check.
+		"user/user.go": `package user
+
+import "example.com/m/internal/a"
+
+func Escape() any { return a.Box{} }
+`,
+	}
+
+	t.Run("unrelated constrained package does not keep ignore alive", func(t *testing.T) {
+		files := maps.Clone(base)
+		files["other/tagged.go"] = "//go:build extra\n\npackage other\n\nvar X = 1\n"
+		dir := shrinkWriteModule(t, files)
+		t.Setenv("GOFLAGS", "-tags=extra")
+		res, err := shrink.Run(dir, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Findings) != 1 || res.Findings[0].Rule != rule.Unused || res.Findings[0].Pos.Line != 4 {
+			t.Fatalf("findings = %+v, want 1 unused-ignore finding on line 4", res.Findings)
+		}
+	})
+
+	t.Run("reaching constrained package keeps ignore alive", func(t *testing.T) {
+		files := maps.Clone(base)
+		files["near/tagged.go"] = "//go:build extra\n\npackage near\n\nimport _ \"example.com/m/internal/a\"\n\nvar X = 1\n"
+		dir := shrinkWriteModule(t, files)
+		t.Setenv("GOFLAGS", "-tags=extra")
+		res, err := shrink.Run(dir, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Findings) != 0 {
+			t.Fatalf("findings = %+v, want 0 (constrained file reaches internal/a)", res.Findings)
+		}
+	})
+}
+
+// TestShrinkVerdictPrecedence pins that external-test-only use combined with
+// static interface satisfaction, interface escape, or exposure from an
+// importable package stays silent rather than reporting testOnly.
+func TestShrinkVerdictPrecedence(t *testing.T) {
+	dir := shrinkWriteModule(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"internal/a/a.go": `package a
+
+type Sat struct{}
+func (Sat) M() {}
+type needM interface{ M() }
+var _ needM = Sat{}
+
+type Esc struct{ F int }
+func hideEsc() any { return Esc{} }
+var _ = hideEsc
+
+type Exp struct{ G int }
+
+// Control declaration used only from the external test, with no other reach.
+func OnlyExt() {}
+`,
+		"internal/a/a_test.go": `package a_test
+
+import "example.com/m/internal/a"
+
+var (
+	_ = a.Sat.M
+	_ = a.Esc{}.F
+	_ = a.Exp{}.G
+	_ = a.OnlyExt
+)
+`,
+		"pub/pub.go": `package pub
+
+import "example.com/m/internal/a"
+
+func Make() a.Exp { return a.Exp{} }
+`,
+	})
+	res, err := shrink.Run(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawControl := false
+	for _, f := range res.Findings {
+		if f.Name == "M" || f.Name == "F" || f.Name == "G" {
+			t.Errorf("unexpected finding for %s: %s (TestOnly=%v)", f.Name, f.Message(), f.TestOnly)
+		}
+		if f.Name == "OnlyExt" {
+			if f.Rule != rule.Overexported || !f.TestOnly {
+				t.Errorf("OnlyExt finding = %+v, want overexported with TestOnly=true", f)
+			}
+			sawControl = true
+		}
+	}
+	if !sawControl {
+		t.Fatalf("expected TestOnly overexported finding for control OnlyExt, got %+v", res.Findings)
+	}
+}
+
+// TestShrinkIgnoresTwoTags pins that across all four build-tag configurations
+// of two independent tags (t1, t2), an ignore on a declaration whose control
+// twin is reported in some configuration is never reported unused in any other.
+func TestShrinkIgnoresTwoTags(t *testing.T) {
+	dir := shrinkWriteModule(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"internal/a/a.go": `package a
+
+// Used by name only under t1.
+type OnlyT1 struct {
+	//declscope:ignore overexported
+	F int
+	CtrlF int
+}
+
+// Escapes unconditionally, and a constrained file reaches internal/a under t1.
+type UncondEsc struct {
+	//declscope:ignore overexported
+	E int
+	CtrlE int
+}
+func escapeUncond() any { return UncondEsc{} }
+var _ = escapeUncond
+
+// External test uses it under t1; real package uses it under t2.
+type ExtAndReal struct {
+	//declscope:ignore overexported
+	R int
+	CtrlR int
+}
+`,
+		"internal/a/ext_t1_test.go": "//go:build t1\n\npackage a_test\n\nimport \"example.com/m/internal/a\"\n\nvar _ = a.ExtAndReal{}.R + a.ExtAndReal{}.CtrlR\n",
+		"u1/u1.go":                  "//go:build t1\n\npackage u1\n\nimport \"example.com/m/internal/a\"\n\nvar _ = a.OnlyT1{}.F + a.OnlyT1{}.CtrlF\n",
+		"u2/u2.go":                  "//go:build t2\n\npackage u2\n\nimport \"example.com/m/internal/a\"\n\nvar _ = a.ExtAndReal{}.R + a.ExtAndReal{}.CtrlR\n",
+	})
+
+	const uncondEscIgnoreLine = 12
+	type wantConfig struct {
+		flags           string
+		wantOver        map[string]bool // name -> TestOnly
+		wantUnusedLines []int
+	}
+	for _, tc := range []wantConfig{
+		{
+			flags:           "",
+			wantOver:        map[string]bool{"CtrlF": false, "CtrlR": false},
+			wantUnusedLines: []int{uncondEscIgnoreLine},
+		},
+		{
+			flags:    "-tags=t1",
+			wantOver: map[string]bool{"CtrlR": true},
+		},
+		{
+			flags:    "-tags=t2",
+			wantOver: map[string]bool{"CtrlF": false},
+		},
+		{
+			flags:    "-tags=t1,t2",
+			wantOver: map[string]bool{},
+		},
+	} {
+		t.Setenv("GOFLAGS", tc.flags)
+		res, err := shrink.Run(dir, nil, nil)
+		if err != nil {
+			t.Fatalf("GOFLAGS=%q: %v", tc.flags, err)
+		}
+		gotOver := map[string]bool{}
+		var gotUnused []int
+		for _, f := range res.Findings {
+			switch f.Rule {
+			case rule.Overexported:
+				// Ignore only checks on fields; skip the unreferenced owner types.
+				if f.Name == "OnlyT1" || f.Name == "UncondEsc" || f.Name == "ExtAndReal" {
+					continue
+				}
+				gotOver[f.Name] = f.TestOnly
+			case rule.Unused:
+				gotUnused = append(gotUnused, f.Pos.Line)
+			default:
+				t.Errorf("GOFLAGS=%q: unexpected finding %+v", tc.flags, f)
+			}
+		}
+		if !maps.Equal(gotOver, tc.wantOver) {
+			t.Errorf("GOFLAGS=%q: field overexported = %v, want %v", tc.flags, gotOver, tc.wantOver)
+		}
+		if !slices.Equal(gotUnused, tc.wantUnusedLines) {
+			t.Errorf("GOFLAGS=%q: unused ignore lines = %v, want %v", tc.flags, gotUnused, tc.wantUnusedLines)
+		}
+	}
+}
+
+// TestShrinkNonTransitiveMemberClash pins Go's per-holder member claim logic
+// on a non-transitive overlap (AB embeds A,B; BC embeds B,C): A.ID and C.ID do
+// not share a holder, so both are fixed in one pass while B.Id is withheld.
+func TestShrinkNonTransitiveMemberClash(t *testing.T) {
+	dir := shrinkWriteModule(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"internal/a/a.go": `package a
+
+type A struct{ ID int }
+type B struct{ Id int }
+type C struct{ ID int }
+type AB struct {
+	A
+	B
+}
+type BC struct {
+	B
+	C
+}
+var _ = AB{}
+var _ = BC{}
+`,
+	})
+	res, err := shrink.Run(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]shrink.Finding{}
+	for _, f := range res.Findings {
+		byKey[f.Key().Decl] = f
+	}
+	for _, wantFixed := range []string{"A.ID", "C.ID"} {
+		f, ok := byKey[wantFixed]
+		if !ok || len(f.Fix) == 0 {
+			t.Errorf("%s: want offered fix, got %+v", wantFixed, f)
+		}
+	}
+	if f, ok := byKey["B.Id"]; !ok || len(f.Fix) != 0 || f.Withheld == "" {
+		t.Errorf("B.Id: want withheld fix, got %+v", f)
+	}
+	if err := shrink.Apply(res.Findings); err != nil {
+		t.Fatal(err)
+	}
+	vet := exec.Command("go", "vet", "./...")
+	vet.Dir = dir
+	if out, err := vet.CombinedOutput(); err != nil {
+		t.Fatalf("go vet after apply: %v\n%s", err, out)
+	}
+	res2, err := shrink.Run(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range res2.Findings {
+		if len(f.Fix) > 0 {
+			t.Errorf("second run still offers fix for %s: %s", f.Key().Decl, f.Message())
+		}
+	}
+}
+
+// TestShrinkTwoConstBlocksOfSameType pins that Go distinguishes separate const
+// blocks of the same exported type: a held value in one block holds its own
+// block's siblings without holding an independent const block of the same type.
+func TestShrinkTwoConstBlocksOfSameType(t *testing.T) {
+	dir := shrinkWriteModule(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"internal/a/a.go": `package a
+
+type Mode int
+
+const (
+	HoldA Mode = iota
+	HoldB
+)
+
+const (
+	FreeA Mode = iota + 10
+	FreeB
+)
+`,
+		// Keeps HoldA exported via ExampleHoldA, without touching FreeA/FreeB.
+		"internal/a/example_test.go": "package a\n\nfunc ExampleHoldA() {}\n",
+	})
+	res, err := shrink.Run(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]shrink.Finding{}
+	for _, f := range res.Findings {
+		byName[f.Name] = f
+	}
+	if f, ok := byName["HoldB"]; !ok || len(f.Fix) != 0 || f.Withheld != "another value of its const block keeps its name" {
+		t.Errorf("HoldB: want withheld by sibling, got %+v", f)
+	}
+	for _, name := range []string{"FreeA", "FreeB"} {
+		if f, ok := byName[name]; !ok || len(f.Fix) == 0 {
+			t.Errorf("%s: want offered fix in independent const block, got %+v", name, f)
 		}
 	}
 }

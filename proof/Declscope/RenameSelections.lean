@@ -26,8 +26,15 @@ it did, that no interface's answer changes, and that no type declares a name twi
 method set, so an interface asking for the new name does not withhold the rename of an
 embedded type. The other rejected rules are each check dropped.
 
-Out of scope: the method set of a pointer against a value, which the guard does not read;
-an interface asks for names, and the model asks the method set of each holder name by name.
+Out of scope:
+- Tied to `selectionsFree` in `internal/rename.go` (unexported-to-unexported renames), not
+  `internal/shrink/rename.go` (which renames exported declarations to unexported ones and relies on
+  separate escape, exposure, and static-satisfaction checks).
+- The method set of a pointer against a value, method signatures, and interface type constraints
+  are omitted; `inSet` models name-by-name method membership on each holder.
+- Preservation of existing `new`-name selectors in `guard_sound` holds vacuously on affected
+  holders, since the guard forbids any existing `new` member there.
+
 `TestRenameSelectionsAgreesWithLean` holds the Go code to the model.
 -/
 
@@ -87,21 +94,21 @@ def guard (k : Kind) (asked : List α) (old new : α) (hs : List (Holder α)) : 
 /-! ## Claims -/
 
 omit [DecidableEq α] in
-theorem rename_getElem (new : α) (h : Holder α) (j : Nat) :
+private theorem rename_getElem (new : α) (h : Holder α) (j : Nat) :
     (rename new h)[j]? =
       (h[j]?).map fun m => if m.renamed then { m with name := new } else m := by
   simp [rename]
 
 omit [DecidableEq α] in
 /-- A holder with no renamed member is left as it is. -/
-theorem rename_unaffected (new : α) (h : Holder α) (hu : h.any (·.renamed) = false) :
+private theorem rename_unaffected (new : α) (h : Holder α) (hu : h.any (·.renamed) = false) :
     rename new h = h := by
   simp only [List.any_eq_false, Bool.not_eq_true] at hu
   unfold rename
   conv => rhs; rw [← List.map_id h]
   exact List.map_congr_left fun m hm => by simp [hu m hm]
 
-theorem selects_some {h : Holder α} {n : α} {i : Nat} (hs : selects h n i = true) :
+private theorem selects_some {h : Holder α} {n : α} {i : Nat} (hs : selects h n i = true) :
     ∃ m, h[i]? = some m ∧ m.name = n ∧
       ∀ j < h.length, j ≠ i → ∀ m', h[j]? = some m' → m'.name = n → m.depth < m'.depth := by
   simp only [selects, Option.any_eq_true, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
@@ -115,7 +122,7 @@ theorem selects_some {h : Holder α} {n : α} {i : Nat} (hs : selects h n i = tr
     · exact absurd hn' h''
     · exact h''
 
-theorem selects_of {h : Holder α} {n : α} {i : Nat} (m : Member α) (hm : h[i]? = some m)
+private theorem selects_of {h : Holder α} {n : α} {i : Nat} (m : Member α) (hm : h[i]? = some m)
     (hn : m.name = n)
     (hd : ∀ j < h.length, j ≠ i → ∀ m', h[j]? = some m' → m'.name = n → m.depth < m'.depth) :
     selects h n i = true := by
@@ -132,7 +139,7 @@ theorem selects_of {h : Holder α} {n : α} {i : Nat} (m : Member α) (hm : h[i]
     · exact Or.inl hn'
 
 /-- Selection reads, of each member, only whether it is named `n` and its depth. -/
-theorem selects_congr (h h' : Holder α) (n n' : α) (hl : h'.length = h.length)
+private theorem selects_congr (h h' : Holder α) (n n' : α) (hl : h'.length = h.length)
     (he : ∀ j : Nat, (h'[j]?).map (fun m : Member α => (m.name == n', m.depth)) =
       (h[j]?).map (fun m : Member α => (m.name == n, m.depth))) (i : Nat) :
     selects h' n' i = selects h n i := by

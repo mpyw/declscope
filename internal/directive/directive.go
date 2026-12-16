@@ -140,6 +140,11 @@ type Decl struct {
 	HasScope bool
 	ScopePos token.Pos
 
+	// HasExtraScope reports that another valid scope directive (conflicting or
+	// duplicate) was written on the same binding and discarded. Deleting the
+	// active directive would promote that discarded one on the next run.
+	HasExtraScope bool
+
 	Ignores []Ignore
 
 	Problems []Problem
@@ -168,9 +173,14 @@ func (d Decl) Merge(inner Decl) Decl {
 	out := d
 	if inner.HasScope {
 		if d.HasScope {
-			out.Beneath = &Decl{Scope: d.Scope, HasScope: true, ScopePos: d.ScopePos}
+			out.Beneath = &Decl{
+				Scope:         d.Scope,
+				HasScope:      true,
+				ScopePos:      d.ScopePos,
+				HasExtraScope: d.HasExtraScope,
+			}
 		}
-		out.Scope, out.HasScope, out.ScopePos = inner.Scope, true, inner.ScopePos
+		out.Scope, out.HasScope, out.ScopePos, out.HasExtraScope = inner.Scope, true, inner.ScopePos, inner.HasExtraScope
 	}
 	out.Ignores = slices.Concat(d.Ignores, inner.Ignores)
 	out.Problems = slices.Concat(d.Problems, inner.Problems)
@@ -232,8 +242,10 @@ func (d *Decl) consume(pos token.Pos, keyword, arg string) {
 		}
 		switch {
 		case d.HasScope && d.Scope != s:
+			d.HasExtraScope = true
 			d.problem(pos, fmt.Sprintf("conflicting scope directives: %s and %s", d.Scope.Directive(), s.Directive()))
 		case d.HasScope:
+			d.HasExtraScope = true
 			d.problem(pos, fmt.Sprintf("duplicate declscope:%s directive", keyword))
 		default:
 			d.Scope, d.HasScope, d.ScopePos = s, true, pos
@@ -379,9 +391,11 @@ func (f *File) scope(pos token.Pos, sc scope.Scope, keyword, arg string) {
 	case arg != "":
 		f.problem(pos, fmt.Sprintf("//declscope:%s takes no argument", keyword))
 	case f.Scope.HasScope && f.Scope.Scope != sc:
+		f.Scope.HasExtraScope = true
 		f.problem(pos, fmt.Sprintf("conflicting scope directives: %s and //declscope:%s on one file",
 			f.Scope.Scope.Directive(), keyword))
 	case f.Scope.HasScope:
+		f.Scope.HasExtraScope = true
 		f.problem(pos, fmt.Sprintf("duplicate declscope:%s directive", keyword))
 	default:
 		f.Scope.Scope, f.Scope.HasScope, f.Scope.ScopePos = sc, true, pos
