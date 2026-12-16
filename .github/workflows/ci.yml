@@ -87,13 +87,31 @@ jobs:
   # lean-toolchain pins the Lean version, which elan installs on first use.
   # verify.sh builds the proofs, checks their axioms, and builds
   # declscopemodel. The leanmodel differential tests then hold Go's
-  # selectionsFree and shrink judging to the models' tables.
+  # selectionsFree and shrink judging to the models' tables. Each control
+  # edits a file in place, so the controls run in jobs of their own, each with
+  # a checkout of its own, split into shards because each runs whole Go test
+  # packages.
   proof:
-    name: Proof
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     # A cold run builds the toolchain cache and the proofs in a few minutes.
     # This bounds the job if anything hangs.
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Proof
+            run: ./proof/verify.sh && go test -tags leanmodel -count=1 ./internal ./internal/shrink
+          # Each seeded bug must make a check fail.
+          - { name: Controls 1/8, run: DECLSCOPE_CONTROLS_SHARD=1/8 ./scripts/controls.sh }
+          - { name: Controls 2/8, run: DECLSCOPE_CONTROLS_SHARD=2/8 ./scripts/controls.sh }
+          - { name: Controls 3/8, run: DECLSCOPE_CONTROLS_SHARD=3/8 ./scripts/controls.sh }
+          - { name: Controls 4/8, run: DECLSCOPE_CONTROLS_SHARD=4/8 ./scripts/controls.sh }
+          - { name: Controls 5/8, run: DECLSCOPE_CONTROLS_SHARD=5/8 ./scripts/controls.sh }
+          - { name: Controls 6/8, run: DECLSCOPE_CONTROLS_SHARD=6/8 ./scripts/controls.sh }
+          - { name: Controls 7/8, run: DECLSCOPE_CONTROLS_SHARD=7/8 ./scripts/controls.sh }
+          - { name: Controls 8/8, run: DECLSCOPE_CONTROLS_SHARD=8/8 ./scripts/controls.sh }
 
     steps:
       - name: Checkout code
@@ -123,12 +141,14 @@ jobs:
       - name: Put elan on the path
         run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify Lean proofs and run differential tests
+      - name: Build the Lean model
+        working-directory: proof
+        run: lake build declscopemodel
+
+      - name: ${{ matrix.name }}
         env:
           DECLSCOPE_LEAN_MODEL: ${{ github.workspace }}/proof/.lake/build/bin/declscopemodel
-        run: |
-          ./proof/verify.sh
-          go test -tags leanmodel -count=1 ./internal ./internal/shrink
+        run: ${{ matrix.run }}
 
   dogfood:
     name: Dogfood
