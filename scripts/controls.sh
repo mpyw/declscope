@@ -147,9 +147,8 @@ control "ondemand applies with one namespace" internal/rule/mode.go \
     's/return namespaces > 1/return namespaces >= 1/' \
     "${t_internal[@]}"
 # What the rule reaches (qualifyFindingReaches, CanPrefix, namedByToolchain).
-control "the core namespace is reached" internal/finding.go \
-    's/\tif t\.file\.core \{\n\t\treturn false\n\t\}\n\tswitch \{/\tif false \&\& t.file.core {\n\t\treturn false\n\t}\n\tswitch {/' \
-    "${t_internal[@]}"
+# The core check has no control: the core namespace is empty, and CanPrefix
+# rejects an empty namespace too, so dropping the check changes no verdict.
 control "a member is reached" internal/finding.go \
     's/\tcase t\.contained:\n\t\treturn false\n/\tcase t.contained:\n/' \
     "${t_internal[@]}"
