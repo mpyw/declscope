@@ -406,8 +406,8 @@ func (c *collection) rewordedAtScopeSite(opts Options, d directive.Decl, narrowe
 	// always has a private level beyond it, so it is needed and stays.
 	for _, chain := range s.outerChains {
 		for _, pos := range chain {
-			outer, ok := c.scopes[pos]
-			if !ok || outer.dir.Scope != scope.Shared {
+			outer := c.scopes[pos]
+			if outer.dir.Scope != scope.Shared {
 				continue
 			}
 			ignored := slices.ContainsFunc(outer.dir.Ignores, func(ig directive.Ignore) bool { return ig.Covers(rule.Unused) })
