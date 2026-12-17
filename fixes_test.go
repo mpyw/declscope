@@ -322,7 +322,12 @@ func TestSuggestedFixUnusedStrictSurplus(t *testing.T) {
 // fixesWantless collects what analysistest reports instead of failing, for a
 // fixture no single set of want comments describes: its variants disagree by
 // design.
-type fixesWantless struct{ errors []string }
+//
+//declscope:shared // sharedtest_test.go reads diagnostics per variant through it
+type fixesWantless struct {
+	//declscope:private
+	errors []string
+}
 
 func (w *fixesWantless) Errorf(format string, args ...any) {
 	w.errors = append(w.errors, fmt.Sprintf(format, args...))

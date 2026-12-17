@@ -522,6 +522,52 @@ var convergenceCases = []convergenceCase{
 				"func TestAdd(t *testing.T) {\n\tif Add(1) != 1+count {\n\t\tt.Fatal(\"unexpected\")\n\t}\n}\n",
 		},
 	},
+
+	// //declscope:shared(test) (#471): a declaration in a non-test file that
+	// its own namespace and every test file may use.
+	{
+		// A use from a test file of another namespace alone: the boundary fix
+		// writes //declscope:shared(test), and the use from a non-test file
+		// next to it writes //declscope:shared on the other.
+		name: "boundary fix choosing shared(test) for a test-only use",
+		files: map[string]string{
+			"user.go":       "package x\n\nfunc userFixture() int { return 1 }\n\nfunc userLoad() int { return 2 }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return userLoad() }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userFixture() + userLoad() }\n",
+		},
+	},
+	{
+		// A field the type's shared(test) does not admit from a non-test file
+		// gets //declscope:shared of its own; the type's directive stays.
+		name: "member of a shared(test) type used outside the tests",
+		files: map[string]string{
+			"user.go":       "package x\n\n//declscope:shared(test)\ntype card struct {\n\tid   int\n\tnote int\n}\n\nfunc MakeCard() card { return card{} }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return MakeCard().note }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = card{}.id }\n",
+		},
+	},
+	{
+		// Under surplus strict, a file's shared(test) whose declarations are
+		// used only from their own namespace, or from tests, is narrowed per
+		// declaration, and a test-only use of a shared one is reported.
+		name:   "shared and shared(test) wider than their uses, under strict",
+		config: "rules:\n  surplus: strict\n  unused: strict\n",
+		files: map[string]string{
+			"user.go": "//declscope:shared(test)\n\npackage x\n\nfunc userLocal() int { return 1 }\n\nfunc userProbe() int { return 2 }\n\n" +
+				"//declscope:shared\nfunc userHelp() int { return userLocal() }\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userProbe() + userHelp() }\n",
+		},
+	},
+	{
+		// An interface conversion in a test file reaches the method without
+		// spelling it: surplus must count it as a use from a test file.
+		name:   "method reached through an interface conversion in a test file, under strict",
+		config: "rules:\n  surplus: strict\n",
+		files: map[string]string{
+			"user.go":       "//declscope:shared(test)\n\npackage x\n\ntype probe struct{}\n\nfunc (probe) value() int { return 1 }\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) {\n\tvar v interface{ value() int } = probe{}\n\t_ = v\n}\n",
+		},
+	},
 }
 
 func TestSuggestedFixesConverge(t *testing.T) {

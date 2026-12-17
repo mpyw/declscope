@@ -1,0 +1,3 @@
+rules:
+  surplus: strict
+  unused: strict
