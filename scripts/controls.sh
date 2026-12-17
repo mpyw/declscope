@@ -784,7 +784,7 @@ control "the variant without the tests defers every fix under shared(test)" inte
     's/\tif c\.unseen\(pass\)\.all && \(t\.kind == kindType \|\| t\.contained\) \{/\tif c.unseen(pass).all {/' \
     "${t_sharedtest[@]}"
 control "a declaration the boundary fix moves off shared(test) keeps it in surplus" internal/surplus.go \
-    's/\t\t\tif leaving\[t\] \{\n\t\t\t\tcontinue\n/\t\t\tif false \&\& leaving[t] {\n\t\t\t\tcontinue\n/' \
+    's/\t\t\tif leaving\[t\] \{\n\t\t\t\t\/\/ A member moves with its type/\t\t\tif false \&\& leaving[t] {\n\t\t\t\t\/\/ A member moves with its type/' \
     "${t_sharedtest[@]}"
 }
 
