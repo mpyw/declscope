@@ -4,10 +4,10 @@
 // that expose fields without naming their type, foreign methods, and uses
 // across files. It also keeps its own account of what it wrote so
 // TestWholeNamespaceCounts can check collect.go's namespace counts
-// independently. The tests run Run and build directly, so this file joins the
-// core with them.
+// independently. It belongs to the tests in whole_test.go, so it joins their
+// namespace.
 //
-//declscope:core
+//declscope:namespace whole
 
 package internal
 

@@ -19,8 +19,6 @@
 //     relation coverage floors over a deterministic 400-seed corpus so floors
 //     run reliably locally and in CI without flakiness under rapid's random
 //     seeds.
-//
-//declscope:core
 
 package internal
 

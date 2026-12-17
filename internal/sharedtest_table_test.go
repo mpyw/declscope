@@ -6,9 +6,9 @@
 // test file rotating through their kinds. Each cell's boundary, surplus and
 // unused reports, and the fix of each, are compared with what the tables of
 // the issue say, computed here without the analyzer. It runs the analyzer
-// through wholeRun, so it joins the core with whole_test.go.
+// through wholeRun, so it joins namespace "whole" with whole_test.go.
 //
-//declscope:core
+//declscope:namespace whole
 
 package internal
 
@@ -22,38 +22,38 @@ import (
 	"github.com/mpyw/declscope/internal/scope"
 )
 
-// sharedTestSource is where the declaration's scope comes from.
-type sharedTestSource string
+// wholeSharedTestSource is where the declaration's scope comes from.
+type wholeSharedTestSource string
 
 const (
-	sharedTestDefault sharedTestSource = "default"
-	sharedTestOwn     sharedTestSource = "own"
-	sharedTestBlock   sharedTestSource = "block"
-	sharedTestFile    sharedTestSource = "file"
-	sharedTestType    sharedTestSource = "type"
+	wholeSharedTestDefault wholeSharedTestSource = "default"
+	wholeSharedTestOwn     wholeSharedTestSource = "own"
+	wholeSharedTestBlock   wholeSharedTestSource = "block"
+	wholeSharedTestFile    wholeSharedTestSource = "file"
+	wholeSharedTestType    wholeSharedTestSource = "type"
 )
 
-// sharedTestUses is who uses the declaration from another namespace.
-type sharedTestUses struct{ test, nonTest bool }
+// wholeSharedTestUses is who uses the declaration from another namespace.
+type wholeSharedTestUses struct{ test, nonTest bool }
 
-// sharedTestDeclFile is a kind of file the declaration is in.
-type sharedTestDeclFile struct {
+// wholeSharedTestDeclFile is a kind of file the declaration is in.
+type wholeSharedTestDeclFile struct {
 	name, header, ns string
 }
 
-// sharedTestTestFile is a kind of test file that uses it: one with a
+// wholeSharedTestTestFile is a kind of test file that uses it: one with a
 // subject, one without, one naming its namespace, and one joining the core.
-type sharedTestTestFile struct {
+type wholeSharedTestTestFile struct {
 	name, header, ns string
 }
 
 var (
-	sharedTestDeclFiles = []sharedTestDeclFile{
+	wholeSharedTestDeclFiles = []wholeSharedTestDeclFile{
 		{"user.go", "", "user"},
 		{"misc.go", "//declscope:namespace acct\n", "acct"},
 		{"base.go", "//declscope:core\n", "(core)"},
 	}
-	sharedTestTestFiles = []sharedTestTestFile{
+	wholeSharedTestTestFiles = []wholeSharedTestTestFile{
 		{"order_test.go", "", "order"},
 		{"helper_test.go", "", "helper"},
 		{"zz_test.go", "//declscope:namespace probe\n", "probe"},
@@ -61,26 +61,26 @@ var (
 	}
 )
 
-// sharedTestCell is one cell of the table.
-type sharedTestCell struct {
-	decl     sharedTestDeclFile
-	test     sharedTestTestFile
+// wholeSharedTestCell is one cell of the table.
+type wholeSharedTestCell struct {
+	decl     wholeSharedTestDeclFile
+	test     wholeSharedTestTestFile
 	exported bool
-	source   sharedTestSource
+	source   wholeSharedTestSource
 	stated   scope.Scope
-	uses     sharedTestUses
+	uses     wholeSharedTestUses
 	surplus  rule.SurplusMode
 	unused   rule.UnusedMode
 	def      scope.Scope
 }
 
-func (c sharedTestCell) String() string {
+func (c wholeSharedTestCell) String() string {
 	return fmt.Sprintf("decl=%s test=%s exported=%v source=%s stated=%v uses=%+v surplus=%v unused=%v default=%v",
 		c.decl.name, c.test.name, c.exported, c.source, c.stated, c.uses, c.surplus, c.unused, c.def)
 }
 
 // name is the declaration's name.
-func (c sharedTestCell) name() string {
+func (c wholeSharedTestCell) name() string {
 	if c.exported {
 		return "X"
 	}
@@ -91,13 +91,13 @@ func (c sharedTestCell) name() string {
 // write itself. Such a cell writes a sibling, y, that takes the same
 // directive and is used exactly as the directive's scope admits, so the
 // directive stays in use and its judgment as a whole stays quiet.
-func (c sharedTestCell) enclosing() bool {
-	return c.source == sharedTestBlock || c.source == sharedTestFile || c.source == sharedTestType
+func (c wholeSharedTestCell) enclosing() bool {
+	return c.source == wholeSharedTestBlock || c.source == wholeSharedTestFile || c.source == wholeSharedTestType
 }
 
 // scope is the scope the declaration takes.
-func (c sharedTestCell) scope() scope.Scope {
-	if c.source != sharedTestDefault {
+func (c wholeSharedTestCell) scope() scope.Scope {
+	if c.source != wholeSharedTestDefault {
 		return c.stated
 	}
 	if c.exported {
@@ -107,10 +107,10 @@ func (c sharedTestCell) scope() scope.Scope {
 }
 
 // testCrosses says a use from the test file is from another namespace.
-func (c sharedTestCell) testCrosses() bool { return c.uses.test && c.test.ns != c.decl.ns }
+func (c wholeSharedTestCell) testCrosses() bool { return c.uses.test && c.test.ns != c.decl.ns }
 
 // needs is the narrowest scope admitting every use from another namespace.
-func (c sharedTestCell) needs() scope.Scope {
+func (c wholeSharedTestCell) needs() scope.Scope {
 	var uses []scope.Use
 	if c.testCrosses() {
 		uses = append(uses, scope.Use{Test: true})
@@ -122,27 +122,27 @@ func (c sharedTestCell) needs() scope.Scope {
 }
 
 // files writes the package of the cell.
-func (c sharedTestCell) files() map[string]string {
+func (c wholeSharedTestCell) files() map[string]string {
 	x := c.name()
 	use := x + "()"
 	var decl strings.Builder
 	decl.WriteString(c.decl.header)
-	if c.source == sharedTestFile {
+	if c.source == wholeSharedTestFile {
 		decl.WriteString(c.stated.Directive() + "\n")
 	}
 	decl.WriteString("\npackage p\n\n")
 	siblingUse := "y()"
 	switch c.source {
-	case sharedTestDefault:
+	case wholeSharedTestDefault:
 		fmt.Fprintf(&decl, "func %s() int { return 1 }\n", x)
-	case sharedTestOwn:
+	case wholeSharedTestOwn:
 		fmt.Fprintf(&decl, "%s\nfunc %s() int { return 1 }\n", c.stated.Directive(), x)
-	case sharedTestFile:
+	case wholeSharedTestFile:
 		fmt.Fprintf(&decl, "func %s() int { return 1 }\n\nfunc y() int { return 2 }\n", x)
-	case sharedTestBlock:
+	case wholeSharedTestBlock:
 		fmt.Fprintf(&decl, "%s\nvar (\n\t%s = 1\n\ty = 2\n)\n", c.stated.Directive(), x)
 		use, siblingUse = x, "y"
-	case sharedTestType:
+	case wholeSharedTestType:
 		fmt.Fprintf(&decl, "%s\ntype holder struct {\n\t%s int\n\ty int\n}\n\nfunc MakeHolder() holder { return holder{} }\n", c.stated.Directive(), x)
 		use, siblingUse = "MakeHolder()."+x, "MakeHolder().y"
 	}
@@ -171,25 +171,25 @@ func (c sharedTestCell) files() map[string]string {
 	return map[string]string{c.decl.name: decl.String(), "order.go": order.String(), c.test.name: test.String()}
 }
 
-// sharedTestExpect is what one variant reports about the declaration, and
+// wholeSharedTestExpect is what one variant reports about the declaration, and
 // the scope each fix states: zero for a report with no fix, -1 for no report.
-type sharedTestExpect struct {
+type wholeSharedTestExpect struct {
 	boundary, surplus scope.Scope
 	unused            bool
 }
 
-const sharedTestNone scope.Scope = -1
+const wholeSharedTestNone scope.Scope = -1
 
 // expect computes, from the tables of #471, what a variant reports. withTests
 // says the variant holds the test files.
-func (c sharedTestCell) expect(withTests bool) sharedTestExpect {
-	out := sharedTestExpect{boundary: sharedTestNone, surplus: sharedTestNone}
+func (c wholeSharedTestCell) expect(withTests bool) wholeSharedTestExpect {
+	out := wholeSharedTestExpect{boundary: wholeSharedTestNone, surplus: wholeSharedTestNone}
 	s := c.scope()
 	violates := c.uses.nonTest && !s.Admits(scope.Use{}) ||
 		withTests && c.testCrosses() && !s.Admits(scope.Use{Test: true})
 	if violates {
 		switch {
-		case c.source == sharedTestDefault:
+		case c.source == wholeSharedTestDefault:
 			// The variant without the tests sees only the non-test use.
 			if withTests {
 				out.boundary = c.needs()
@@ -209,7 +209,7 @@ func (c sharedTestCell) expect(withTests bool) sharedTestExpect {
 	// nothing.
 	if withTests && c.surplus.Reports() {
 		switch {
-		case c.source == sharedTestOwn && s != scope.Private:
+		case c.source == wholeSharedTestOwn && s != scope.Private:
 			need := c.needs()
 			if s == scope.Shared && c.exported {
 				need = scope.Shared
@@ -228,7 +228,7 @@ func (c sharedTestCell) expect(withTests bool) sharedTestExpect {
 			outer, fixed = scope.Shared, true
 		}
 		switch {
-		case c.source == sharedTestOwn:
+		case c.source == wholeSharedTestOwn:
 			// Loose reports a directive no configuration needs, strict one
 			// this configuration does not.
 			out.unused = fixed && c.stated == outer || c.unused.ReportsRedundant() && c.stated == outer
@@ -242,25 +242,25 @@ func (c sharedTestCell) expect(withTests bool) sharedTestExpect {
 	return out
 }
 
-// sharedTestCells lists every cell. The namespace kinds rotate, so that each
+// wholeSharedTestCells lists every cell. The namespace kinds rotate, so that each
 // pair of them meets every other axis while the table stays small.
-func sharedTestCells() []sharedTestCell {
-	var out []sharedTestCell
+func wholeSharedTestCells() []wholeSharedTestCell {
+	var out []wholeSharedTestCell
 	i := 0
 	for _, exported := range []bool{false, true} {
-		for _, source := range []sharedTestSource{sharedTestDefault, sharedTestOwn, sharedTestBlock, sharedTestFile, sharedTestType} {
+		for _, source := range []wholeSharedTestSource{wholeSharedTestDefault, wholeSharedTestOwn, wholeSharedTestBlock, wholeSharedTestFile, wholeSharedTestType} {
 			stateds := scope.All
-			if source == sharedTestDefault {
+			if source == wholeSharedTestDefault {
 				stateds = []scope.Scope{scope.Private}
 			}
 			for _, stated := range stateds {
-				for _, uses := range []sharedTestUses{{}, {test: true}, {nonTest: true}, {test: true, nonTest: true}} {
+				for _, uses := range []wholeSharedTestUses{{}, {test: true}, {nonTest: true}, {test: true, nonTest: true}} {
 					for _, surplus := range []rule.SurplusMode{rule.SurplusModeOff, rule.SurplusModeLoose, rule.SurplusModeStrict} {
 						for _, unused := range []rule.UnusedMode{rule.UnusedModeOff, rule.UnusedModeLoose, rule.UnusedModeStrict} {
 							for _, def := range []scope.Scope{scope.Private, scope.Shared} {
-								out = append(out, sharedTestCell{
-									decl:     sharedTestDeclFiles[i%len(sharedTestDeclFiles)],
-									test:     sharedTestTestFiles[(i/len(sharedTestDeclFiles))%len(sharedTestTestFiles)],
+								out = append(out, wholeSharedTestCell{
+									decl:     wholeSharedTestDeclFiles[i%len(wholeSharedTestDeclFiles)],
+									test:     wholeSharedTestTestFiles[(i/len(wholeSharedTestDeclFiles))%len(wholeSharedTestTestFiles)],
 									exported: exported, source: source, stated: stated, uses: uses,
 									surplus: surplus, unused: unused, def: def,
 								})
@@ -275,10 +275,10 @@ func sharedTestCells() []sharedTestCell {
 	return out
 }
 
-// sharedTestGot reads what a variant reported about the declaration.
-func sharedTestGot(t *testing.T, c sharedTestCell, diags []wholeDiag) sharedTestExpect {
+// wholeSharedTestGot reads what a variant reported about the declaration.
+func wholeSharedTestGot(t *testing.T, c wholeSharedTestCell, diags []wholeDiag) wholeSharedTestExpect {
 	t.Helper()
-	out := sharedTestExpect{boundary: sharedTestNone, surplus: sharedTestNone}
+	out := wholeSharedTestExpect{boundary: wholeSharedTestNone, surplus: wholeSharedTestNone}
 	fixed := func(d wholeDiag) scope.Scope {
 		if len(d.edits) == 0 {
 			return 0
@@ -306,7 +306,7 @@ func sharedTestGot(t *testing.T, c sharedTestCell, diags []wholeDiag) sharedTest
 				out.boundary = fixed(d)
 			}
 		case rule.Surplus:
-			if about(d) || d.file == c.decl.name && c.source == sharedTestFile && strings.HasPrefix(d.message, "the file's") {
+			if about(d) || d.file == c.decl.name && c.source == wholeSharedTestFile && strings.HasPrefix(d.message, "the file's") {
 				out.surplus = fixed(d)
 			}
 		case rule.Unused:
@@ -324,7 +324,7 @@ func sharedTestGot(t *testing.T, c sharedTestCell, diags []wholeDiag) sharedTest
 // variant, and checks that the two variants never offer different fixes for
 // one report.
 func TestSharedTestTable(t *testing.T) {
-	cells := sharedTestCells()
+	cells := wholeSharedTestCells()
 	dir := t.TempDir()
 	for _, c := range cells {
 		opts := DefaultOptions()
@@ -340,7 +340,7 @@ func TestSharedTestTable(t *testing.T) {
 				t.Fatalf("%s: does not compile: %v\n%s", c, err, wholeDump(files))
 			}
 			diags := wholeRun(t, dir, files, variant, opts)
-			got, want := sharedTestGot(t, c, diags), c.expect(vi == 1)
+			got, want := wholeSharedTestGot(t, c, diags), c.expect(vi == 1)
 			if got != want {
 				t.Errorf("%s, variant %d:\n got  boundary=%v surplus=%v unused=%v\n want boundary=%v surplus=%v unused=%v\n%s",
 					c, vi, got.boundary, got.surplus, got.unused, want.boundary, want.surplus, want.unused, wholeDump(files))

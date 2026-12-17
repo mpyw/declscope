@@ -51,6 +51,8 @@ func Survey(pass *analysis.Pass, opts Options) measure.Package {
 // build always returns a collection, empty or not. A package the filter left
 // with nothing to read still has one thing to say — that the filter is why —
 // and returning nil for it would drop the report along with the work.
+//
+//declscope:shared(test) // whole_test.go builds the collection to check its counts
 func build(pass *analysis.Pass, opts Options) *collection {
 	c := collectFiles(pass, opts)
 	if len(c.files) == 0 {
