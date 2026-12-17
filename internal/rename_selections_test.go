@@ -1,5 +1,5 @@
 // The tests here hold selectionsFree (through safeToRename and renameFix) to
-// the real Go type checker and an independent reference oracle over both
+// the real Go type checker and a reference oracle over both
 // deterministic guard cases and randomized embedding DAGs (property-based
 // tests): value and pointer embeddings, type alias embeddings, embedded type
 // aliases, embedded interfaces, anonymous struct holders, value and pointer
@@ -468,10 +468,12 @@ func enrichRenameSelectorUses(t rapid.TB, spec renameSelectionPkg) (renameSelect
 	return spec, exps
 }
 
-// expectedRenameSelectionsFree independently computes the conservative guard
-// verdict directly from go/types without calling selectionsFree, gatherTyped,
-// indexHolders, or selects. Comparing safeToRename against this oracle catches
-// both unsound offers and unnecessary over-withholding.
+// expectedRenameSelectionsFree computes the guard verdict directly from go/types
+// without calling selectionsFree, gatherTyped, indexHolders, or selects. It
+// states the same rule a second time, so agreeing with it shows the code does
+// what the rule says, not that the rule withholds nothing it need not.
+// Soundness is checked separately: verifyRenameSelectionsSoundness type-checks
+// every offered fix.
 func expectedRenameSelectionsFree(pass *analysis.Pass, tg *target, newName string) bool {
 	asked := map[string]bool{}
 	addIface := func(iface *types.Interface) {
@@ -909,7 +911,7 @@ func checkRenameSelectionCase(t rapid.TB, dir, label string, raw renameSelection
 
 // TestRenameSelectionsPBT generates randomized Go embedding DAGs with live
 // selector and keyed-literal uses, checks that safeToRename agrees with the
-// independent reference oracle (catching both under- and over-withholding),
+// reference oracle (which states the same rule a second time),
 // and whenever a fix is offered, applies renameFix and verifies compilation,
 // rewritten selector resolution, LookupFieldOrMethod, and types.Implements.
 func TestRenameSelectionsPBT(t *testing.T) {

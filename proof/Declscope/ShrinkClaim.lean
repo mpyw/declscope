@@ -42,6 +42,10 @@ outside the hypothesis (the known gap).
 `shrink.Run`, applies the fixes, runs it again, and compares both runs with `Row.judge`.
 
 Out of scope:
+- A method's `holds` is part of the row, not derived from the embedding graph as Go's
+  `facts.holding` does (`internal/shrink/rename.go`).
+- The plan-time guards `renameMemberFree` and `renameEmbeddingFree` are folded into `judged`.
+  The tests in `internal/shrink` cover them.
 - Ignore and baseline suppression in `internal/shrink/shrink.go` are outside this model.
 -/
 
@@ -79,10 +83,6 @@ def claimFold (F : Fix) (ord : List Nat) (acc : List Nat × List Nat) : List Nat
 /-- One greedy claiming pass over `0 .. n - 1` in `order n first`. Returns `(claimed, lostNow)`. -/
 def claimPass (F first : Fix) : List Nat × List Nat :=
   claimFold clash F (order n first) ([], [])
-
-/-- A fix loses this round iff the greedy pass puts it in `lostNow`. -/
-def loses (F first : Fix) (i : Nat) : Bool :=
-  (claimPass n clash F first).2.contains i
 
 /-- No standing fix clashes with `i`, matching `claims.free(v.plan)` once no clash occurs. -/
 def free (F : Fix) (i : Nat) : Bool :=
@@ -551,7 +551,7 @@ def chainClash (i j : Nat) : Bool :=
 /-- 0 stands only with 2 (method 2 returns type 0). -/
 def needsTwo : Fix → List Bool := fun S => tab 3 fun i => if i == 0 then S 0 && S 2 else S i
 
-/-- Non-greedy `loses`: a fix loses whenever *any* earlier standing fix clashes with it, even if
+/-- Non-greedy losing: a fix loses whenever *any* earlier standing fix clashes with it, even if
 that earlier fix itself lost. Valid only for transitive clash relations. -/
 def beforeAll (first : Fix) (j i : Nat) : Bool :=
   (first j && !first i) || (first j == first i && j < i)

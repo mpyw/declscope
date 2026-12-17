@@ -13,6 +13,9 @@ export DECLSCOPE_LEAN_MODEL="$PWD/proof/.lake/build/bin/declscopemodel"
 # rapid writes .fail files under testdata/rapid/, shrinks for up to 30s on
 # failure, and picks a fresh random seed per run. Controls expect tests to fail,
 # must never write to the checkout, and must stay deterministic across runs.
+# 400 checks match CI's Test job and the 400 fixed seeds the generated-package
+# tests ran before they moved to rapid.
+export RAPID_CHECKS=400
 export RAPID_NOFAILFILE=1
 export RAPID_SHRINKTIME=0s
 export RAPID_SEED=1
