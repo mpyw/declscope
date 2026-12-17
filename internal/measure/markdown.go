@@ -55,11 +55,12 @@ func writeMarkdownCrossings(out *sink, p Package, asked bool) {
 		}
 		return
 	}
-	rows := [][]string{{"crossing", "mutual", "declared", "baselined", "reported", "clears", "reached", "uses"}}
+	rows := [][]string{{"crossing", "mutual", "declared", "declared(test)", "baselined", "reported", "clears", "reached", "uses"}}
 	for _, c := range crossings {
 		rows = append(rows, []string{
 			c.From + " → " + c.To, cellYes(c.Mutual),
-			cellCount(c.Declared, asked), cellCount(c.Baselined, asked), cellCount(c.Reported, asked),
+			cellCount(c.Declared, asked), cellCount(c.DeclaredTest, asked),
+			cellCount(c.Baselined, asked), cellCount(c.Reported, asked),
 			cellCount(c.Clears, asked),
 			fmt.Sprintf("%d of %d", c.Reached, c.Declarations),
 			fmt.Sprint(c.Uses),
@@ -73,10 +74,11 @@ func writeMarkdownCrossings(out *sink, p Package, asked bool) {
 			cellPlural(open, "declaration is", "declarations are"))
 	}
 	if asked {
-		out.printf("Declarations crossed: %d reported, %d baselined, %d declared. The columns above count within a pair, so they sum to more: a declaration reached from two namespaces is two rows and one finding.\n\n",
+		out.printf("Declarations crossed: %d reported, %d baselined, %d declared, %d declared(test). The columns above count within a pair, so they sum to more: a declaration reached from two namespaces is two rows and one finding.\n\n",
 			p.declarationsCrossing(EdgeReported),
 			p.declarationsCrossing(EdgeBaselined),
-			p.declarationsCrossing(EdgeDeclared))
+			p.declarationsCrossing(EdgeDeclared),
+			p.declarationsCrossing(EdgeDeclaredTest))
 	}
 }
 

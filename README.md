@@ -269,7 +269,7 @@ baseline: .declscope-baseline.yaml
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `defaults.unexported` | `shared`, `private` | `private` | Scope of a declaration that carries no directive and inherits none |
+| `defaults.unexported` | `shared`, `private` | `private` | Scope of a declaration that carries no directive and inherits none. `shared(test)` is a directive only: a default that opens every declaration to the tests would decide nothing |
 | `rules.naming.qualify` | `always`, `never`, `ondemand` | `never` | When a name must carry its namespace. See [the naming rule](#when-it-applies) |
 | `rules.naming.exported` | `true`, `false` | `false` | Whether the naming rule also reaches exported declarations. The rename is never offered there |
 | `rules.naming.fix` | `true`, `false` | `false` | Whether `-fix` applies the naming rule's rename. Off because a rename can choose a name but not a place. See [the rename](#the-rename) |
@@ -361,6 +361,7 @@ A **directive** is a line comment `//declscope:name`, with a lowercase name, no 
 | Directive | Level | Effect |
 | --- | --- | --- |
 | `//declscope:shared`, `//declscope:private` | Declaration or file | States the [scope](#scope-resolution). On a type it also reaches the type's [members](#members), its fields and its interface method names, but not its methods |
+| `//declscope:shared(test)` | Declaration or file, in a non-test file | States the [scope](#scope-resolution) `shared(test)`: its own namespace and every `_test.go` file of the package may use it. It reaches what `//declscope:shared` reaches. Written without spaces, and [malformed](#malformed-directives) in a `_test.go` file |
 | `//declscope:ignore` | Declaration or file | Silences every rule the analyzer reports. [`overexported`](#silencing-it) must be named |
 | `//declscope:ignore <rules>` | Declaration or file | Silences the named [rules](#rules), comma-separated. Naming [`filter`](#the-filter-rule) silences nothing |
 | `//declscope:core` | File | Joins the file to the [core namespace](#the-core-namespace) |
@@ -459,7 +460,7 @@ The `unused` rule reports a directive that changes nothing. A directive that dec
 
 #### Off, loose and strict
 
-| `rules.unused` | `//declscope:ignore` is reported when | `//declscope:shared` or `//declscope:private` is reported when | `-fix` |
+| `rules.unused` | `//declscope:ignore` is reported when | A scope directive is reported when | `-fix` |
 | --- | --- | --- | --- |
 | `off` | Never | Never | None |
 | `loose` | It silenced no report | Deleting it would change no declaration's scope under any config | None |
@@ -467,6 +468,7 @@ The `unused` rule reports a directive that changes nothing. A directive that dec
 
 - One comment gets one report, however many declarations it reaches. A block's directive is reported once.
 - Without the directive, a declaration falls to the next row of [scope resolution](#scope-resolution). Only `defaults.unexported` there depends on the config.
+- A `//declscope:shared(test)` is therefore reported only where an enclosing directive gives the same scope. No default and no exportedness gives `shared(test)`.
 - Under `strict`, a directive that `loose` keeps also stays when deleting it would make a nearer directive redundant.
 - `off` still leaves the `directive` rule on.
 - An ignore of `boundary` is not reported where a file the build leaves out names a declaration it reaches, or for a field, its type: a literal written by position names only the type. A slice, array or map type that holds the type counts too, since the inner literal of `Items{{1}}` leaves its type out. That file may cross into it under another build tag, where the ignore silences the crossing. The run that reads the file still reports an ignore with nothing to silence.
@@ -627,6 +629,8 @@ The rule is always on, and has no configuration key. `//declscope:ignore directi
 | `//declscope:foo` above the package clause | `declscope:foo is not a file-level directive` |
 | `// declscope:shared`, `/*declscope:shared*/`, or any other comment starting with `declscope:` that is not `//declscope:name` | `malformed declscope directive: write it as //declscope:name` |
 | `//declscope:shared x`, or an argument to another directive that takes none | `//declscope:<name> takes no argument` |
+| `//declscope:shared( test )`, `//declscope:shared (test)`, `//declscope:shared()`, `//declscope:shared(x)`, `//declscope:private(test)` | `malformed scope directive //declscope:...: the only scope with a parenthesis is //declscope:shared(test), written without spaces` |
+| `//declscope:shared(test)` in a `_test.go` file, on a declaration, a block, a field, inside a body, or above the package clause | `malformed //declscope:shared(test) in a test file: ...; write //declscope:shared` |
 | `//declscope:namespace` with no name | `declscope:namespace requires a name` |
 | `//declscope:namespace Billing` | `namespace "Billing" is not a valid lowerCamelCase identifier` |
 | `//declscope:private` and `//declscope:shared` together | `conflicting scope directives: ...` |
@@ -692,12 +696,20 @@ A test file joins the core when it tests a core file, as `client_test.go` tests 
 
 The **subject** of the analysis is a package's unexported surface: its unexported package-level declarations, and the unexported [members](#members) of any type.
 
-A **scope** is how far a declaration may be used. There are two.
+A **scope** is how far a declaration may be used. There are three, each admitting every use the one before it admits.
 
 | Scope | Meaning | Rust equivalent |
 | --- | --- | --- |
 | `shared` | Usable anywhere in the package | `pub(super)` |
+| `shared(test)` | Usable inside its own [namespace](#namespaces), and from every `_test.go` file of the package | `pub(super)` under `#[cfg(test)]`, roughly |
 | `private` | Usable only inside its own [namespace](#namespaces) | No modifier |
+
+`shared(test)` is for a declaration that production code keeps to its namespace but tests of other namespaces need: a fixture builder, a hook, a constructor of an unexported type. Only a declaration in a non-test file can take it. A test file's declaration can only be used from a test file anyway, so there `shared` already says it ([#469](https://github.com/mpyw/declscope/issues/469), [#471](https://github.com/mpyw/declscope/issues/471)).
+
+| A use from another namespace, in | `private` | `shared(test)` | `shared` |
+| --- | --- | --- | --- |
+| A non-test file | Reported | Reported | Admitted |
+| A `_test.go` file | Reported | Admitted | Admitted |
 
 There is no `public`. Go already spells that with a capital letter, and declscope never sees a use beyond the package edge.
 
@@ -707,7 +719,7 @@ A declaration's scope comes from the first row that applies.
 
 | The declaration | Scope |
 | --- | --- |
-| Carries `//declscope:shared` or `//declscope:private` | The directive's |
+| Carries `//declscope:shared`, `//declscope:shared(test)` or `//declscope:private` | The directive's |
 | Is contained by something that carries one | The container's |
 | Sits in a file carrying a [file-level directive](#directives) | The file's |
 | Is exported | `shared` |
@@ -804,9 +816,9 @@ A **rule** is one check. A rule's name is the diagnostic's category, its [baseli
 
 | Rule | Reports | Fix | Configured by | Default |
 | --- | --- | --- | --- | --- |
-| [`boundary`](#boundary) | A declaration used from outside the namespace it is private to | Insert `//declscope:shared` | `rules.boundary` | `on` |
+| [`boundary`](#boundary) | A use from another namespace that the declaration's scope does not admit | Insert `//declscope:shared(test)` or `//declscope:shared` | `rules.boundary` | `on` |
 | [`qualify`](#the-naming-rule) | A name that does not carry its namespace | Rename to carry it, with [`rules.naming.fix: true`](#the-rename) | `rules.naming.*` | Off |
-| [`surplus`](#surplus) | Shared scope with no visible use from another namespace | Under `strict`, insert `//declscope:private` | `rules.surplus` | `strict` |
+| [`surplus`](#surplus) | A scope wider than the visible uses from other namespaces need | Under `strict`, insert the narrowest scope that admits them | `rules.surplus` | `strict` |
 | [`unused`](#unused-directives) | An ignore that silenced nothing, or a scope directive that changes no scope | Under `strict`, delete a redundant scope directive | `rules.unused` | `strict` |
 | [`directive`](#malformed-directives) | A directive that is malformed, unknown, conflicting or misplaced | None | No | On |
 | [`filter`](#the-filter-rule) | A `filter.only` that an `only` above it cancels | None | No | On |
@@ -816,7 +828,7 @@ Every diagnostic carries **at most one** fix, so `-fix` never has to choose.
 
 ### `boundary`
 
-`boundary` reports a `private` declaration used from outside its namespace. For a [member](#members), the boundary is the namespace of its type. The [example above](#what-it-reports) is this rule.
+`boundary` reports a declaration used from another namespace where its scope does not admit the use: a `private` one used from anywhere outside its namespace, and a `shared(test)` one used from a non-test file outside it. For a [member](#members), the boundary is the namespace of its type. The [example above](#what-it-reports) is this rule.
 
 The message names where the scope came from.
 
@@ -826,14 +838,16 @@ The message names where the scope came from.
 | The declaration's own directive | `func normalizeEmail is declared private by //declscope:private, but is used from namespace "orderRepository"` |
 | Its type's directive | `field Statement.wheres is declared private by //declscope:private on Statement, but is used from namespace "query"` |
 | A file-level directive | `func normalizeEmail is declared private by the file's //declscope:private, but is used from namespace "orderRepository"` |
+| A `shared(test)` | `func newFixture is declared shared(test) by //declscope:shared(test), but is used from namespace "order" outside its tests` |
 
 Every crossing use site is attached to the diagnostic, and a use from inside the declaration's own namespace is not. The report lands on the **declaration**, not on the use.
 
 | Case | Fix |
 | --- | --- |
-| The `private` comes from `defaults` | Offered. `-fix` inserts `//declscope:shared` on the declaration |
+| The `private` comes from `defaults` | Offered. `-fix` inserts `//declscope:shared(test)` on the declaration when every use from another namespace is in a `_test.go` file, and `//declscope:shared` otherwise. A test file's declaration always gets `//declscope:shared` |
 | The declaration states its **own** scope | None. The directive and the use are both deliberate, and `-fix` must not overwrite what the author wrote |
 | The `private` is inherited from a block, a type or a file | None. A directive on the declaration would leave the outer directive reaching one declaration fewer. If that was its last one, the next run reports the outer directive as unused, a report the fix created |
+| A `shared(test)` inherited from a block, a type or a file, used from a non-test file | Offered: `//declscope:shared` on the declaration, an exception to the outer directive. Withheld where the outer directive would then bind nothing. Under `surplus: strict`, the fix on a type also narrows each unexported member it would leave wider than its uses, to `//declscope:private` or `//declscope:shared(test)` |
 | A type and its members cross together | One directive, on the type. The members are reported without a fix, since a second directive on them would bind nothing |
 | A type one of whose unexported members states `//declscope:shared` | None on the type while `rules.unused` is on. Widened, the type would give the member that scope anyway, and the next run would report the member's directive as unused. A member that crosses gets its own fix |
 
@@ -1100,13 +1114,13 @@ A declaration whose name the [baseline](#adopting-on-an-existing-codebase) recor
 
 ### `surplus`
 
-`surplus` is the converse of `boundary`. It reports shared scope that no visible use from another namespace needs.
+`surplus` is the converse of `boundary`. It reports a `shared` or `shared(test)` scope wider than the visible uses from other namespaces need. The scope they need is the narrowest that admits them all: `private` for none, `shared(test)` when each is in a `_test.go` file, and `shared` otherwise.
 
 | `rules.surplus` | Reports | Fix |
 | --- | --- | --- |
 | `off` | Nothing | |
-| `loose` | A `//declscope:shared` that nothing it reaches needs | None |
-| `strict` *(default)* | What `loose` reports, plus each declaration a directive in use widens for nothing | Insert `//declscope:private` |
+| `loose` | A `//declscope:shared` or `//declscope:shared(test)` wider than what it reaches needs | None |
+| `strict` *(default)* | What `loose` reports, plus each declaration a directive in use widens beyond its uses | Insert the narrowest scope that admits them: `//declscope:private` or `//declscope:shared(test)` |
 
 ```go
 // email.go
@@ -1121,7 +1135,11 @@ $ declscope ./...
 email.go:3:1: //declscope:shared on normalizeEmail: no use from another namespace is visible to declscope
 ```
 
-One comment gets one report, however many declarations take their scope from it. A declaration that states its own scope does not depend on the comment, so it neither keeps it alive nor appears under it.
+One comment gets one report, however many declarations take their scope from it. A declaration that states its own scope does not depend on the comment, so it neither keeps it alive nor appears under it. Nor does a declaration that a non-test file uses under an enclosing `shared(test)` when `boundary` offers a fix on it: the fix moves it off the comment. A report that counts such a fix says so, and reads without the last part once the fix is applied: `the file's //declscope:shared(test): no use from another namespace is visible to declscope, once //declscope:shared is written on itemRow`. With more than three such declarations it names their number.
+
+A `//declscope:shared` whose every use from another namespace is in a `_test.go` file is reported too: `every use from another namespace visible to declscope is in a test file, which //declscope:shared(test) admits`. An exported declaration keeps a `//declscope:shared`, since importers may use it, but not a `//declscope:shared(test)`, which admits no importer.
+
+A use counts from the file it is written in. A method an interface conversion reaches counts from the file where a value of the type is converted, and from a non-test file when declscope cannot tell.
 
 > [!IMPORTANT]
 > The rule concludes from an **absence**. A directive can hold up something declscope cannot see, so the rule stays quiet on any doubt. For the same reason `loose` offers no fix: its advice is to delete a directive.
@@ -1167,7 +1185,7 @@ account.go:6:2: field account.balance takes shared scope from //declscope:shared
  }
 ```
 
-Every enclosing directive is judged the same way.
+Under a `//declscope:shared` type, a field used only from tests is narrowed to `//declscope:shared(test)`, and one used by no other namespace to `//declscope:private`. Every enclosing directive is judged the same way.
 
 | The directive is on | Judged one by one |
 | --- | --- |
@@ -1623,7 +1641,7 @@ $ declscope survey -config .declscope-strict.yaml ./internal/measure/...
 
 | package                                      | reported | baselined | declared | largest crossing                 |
 | -------------------------------------------- | -------: | --------: | -------: | -------------------------------- |
-| `github.com/mpyw/declscope/internal/measure` |        0 |         0 |       30 | markdown → cell (7 declarations) |
+| `github.com/mpyw/declscope/internal/measure` |        0 |         0 |       29 | markdown → cell (7 declarations) |
 
 ## Packages — qualify
 
@@ -1694,41 +1712,41 @@ graph LR
 <details>
 <summary>Table: 27 crossings</summary>
 
-| crossing            | mutual | declared | baselined | reported | clears |  reached | uses |
-| ------------------- | ------ | -------: | --------: | -------: | -----: | -------: | ---: |
-| markdown → cell     | yes    |        7 |         0 |        0 |      0 |  7 of 18 |   18 |
-| markdown → sink     |        |        5 |         0 |        0 |      0 |  5 of 18 |   36 |
-| golden → (core)     |        |        4 |         0 |        0 |      0 |  4 of 80 |    9 |
-| json → summary      | yes    |        3 |         0 |        0 |      0 |  3 of 27 |    9 |
-| markdown → summary  | yes    |        3 |         0 |        0 |      0 |  3 of 27 |    7 |
-| markdown → crossing |        |        2 |         0 |        0 |      0 |  2 of 20 |    6 |
-| cell → markdown     | yes    |        2 |         0 |        0 |      0 |  2 of 10 |    3 |
-| format → json       |        |        2 |         0 |        0 |      0 | 2 of 108 |    2 |
-| format → markdown   |        |        2 |         0 |        0 |      0 |  2 of 10 |    2 |
-| markdown → reach    |        |        2 |         0 |        0 |      0 |   2 of 9 |    2 |
-| summary → crossing  |        |        2 |         0 |        0 |      0 |  2 of 20 |    2 |
-| crossing → (core)   |        |        1 |         0 |        0 |      0 |  1 of 80 |    3 |
-| golden → markdown   |        |        1 |         0 |        0 |      0 |  1 of 10 |    3 |
-| golden → reach      |        |        1 |         0 |        0 |      0 |   1 of 9 |    3 |
-| cell → summary      |        |        1 |         0 |        0 |      0 |  1 of 27 |    2 |
-| golden → crossing   |        |        1 |         0 |        0 |      0 |  1 of 20 |    2 |
-| golden → format     |        |        1 |         0 |        0 |      0 |   1 of 9 |    2 |
-| cell → (core)       |        |        1 |         0 |        0 |      0 |  1 of 80 |    1 |
-| cell → json         |        |        1 |         0 |        0 |      0 | 1 of 108 |    1 |
-| format → (core)     |        |        1 |         0 |        0 |      0 |  1 of 80 |    1 |
-| golden → json       |        |        1 |         0 |        0 |      0 | 1 of 108 |    1 |
-| json → crossing     |        |        1 |         0 |        0 |      0 |  1 of 20 |    1 |
-| markdown → qualify  |        |        1 |         0 |        0 |      0 |  1 of 15 |    1 |
-| qualify → (core)    |        |        1 |         0 |        0 |      0 |  1 of 80 |    1 |
-| summary → json      | yes    |        1 |         0 |        0 |      0 | 1 of 108 |    1 |
-| summary → markdown  | yes    |        1 |         0 |        0 |      0 |  1 of 10 |    1 |
-| summary → qualify   |        |        1 |         0 |        0 |      0 |  1 of 15 |    1 |
+| crossing            | mutual | declared | declared(test) | baselined | reported | clears |  reached | uses |
+| ------------------- | ------ | -------: | -------------: | --------: | -------: | -----: | -------: | ---: |
+| markdown → cell     | yes    |        7 |              0 |         0 |        0 |      0 |  7 of 18 |   19 |
+| markdown → sink     |        |        5 |              0 |         0 |        0 |      0 |  5 of 18 |   36 |
+| golden → (core)     |        |        4 |              0 |         0 |        0 |      0 |  4 of 81 |    9 |
+| json → summary      | yes    |        3 |              0 |         0 |        0 |      0 |  3 of 27 |    9 |
+| markdown → summary  | yes    |        3 |              0 |         0 |        0 |      0 |  3 of 27 |    7 |
+| markdown → crossing |        |        2 |              0 |         0 |        0 |      0 |  2 of 22 |    7 |
+| cell → markdown     | yes    |        2 |              0 |         0 |        0 |      0 |  2 of 10 |    3 |
+| format → json       |        |        2 |              0 |         0 |        0 |      0 | 2 of 109 |    2 |
+| format → markdown   |        |        2 |              0 |         0 |        0 |      0 |  2 of 10 |    2 |
+| markdown → reach    |        |        2 |              0 |         0 |        0 |      0 |   2 of 9 |    2 |
+| summary → crossing  |        |        2 |              0 |         0 |        0 |      0 |  2 of 22 |    2 |
+| crossing → (core)   |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    3 |
+| golden → markdown   |        |        1 |              0 |         0 |        0 |      0 |  1 of 10 |    3 |
+| golden → reach      |        |        1 |              0 |         0 |        0 |      0 |   1 of 9 |    3 |
+| cell → summary      |        |        1 |              0 |         0 |        0 |      0 |  1 of 27 |    2 |
+| golden → crossing   |        |        1 |              0 |         0 |        0 |      0 |  1 of 22 |    2 |
+| golden → format     |        |        0 |              1 |         0 |        0 |      0 |   1 of 9 |    2 |
+| cell → (core)       |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    1 |
+| cell → json         |        |        1 |              0 |         0 |        0 |      0 | 1 of 109 |    1 |
+| format → (core)     |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    1 |
+| golden → json       |        |        1 |              0 |         0 |        0 |      0 | 1 of 109 |    1 |
+| json → crossing     |        |        1 |              0 |         0 |        0 |      0 |  1 of 22 |    1 |
+| markdown → qualify  |        |        1 |              0 |         0 |        0 |      0 |  1 of 15 |    1 |
+| qualify → (core)    |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    1 |
+| summary → json      | yes    |        1 |              0 |         0 |        0 |      0 | 1 of 109 |    1 |
+| summary → markdown  | yes    |        1 |              0 |         0 |        0 |      0 |  1 of 10 |    1 |
+| summary → qualify   |        |        1 |              0 |         0 |        0 |      0 |  1 of 15 |    1 |
 
 </details>
 
-110 declarations are further: open, shared by default rather than by decision, so left out of the table and of the diagram.
+112 declarations are further: open, shared by default rather than by decision, so left out of the table and of the diagram.
 
-Declarations crossed: 0 reported, 0 baselined, 30 declared. The columns above count within a pair, so they sum to more: a declaration reached from two namespaces is two rows and one finding.
+Declarations crossed: 0 reported, 0 baselined, 29 declared, 1 declared(test). The columns above count within a pair, so they sum to more: a declaration reached from two namespaces is two rows and one finding.
 ````
 
 One row per directed edge, so a mutual pair is two rows. **`clears` is the number the decision turns on**: how many findings would go away if the two namespaces became one.
@@ -1742,7 +1760,7 @@ Both commands take `-test=false`. On a large package it changes the picture. In 
 | --- | --- |
 | `clears` | Findings that would go away if these two namespaces merged. A declaration a third namespace also reaches survives the merge, so a heavy crossing can clear much less than it reaches |
 | `reached` | Declarations of the reached namespace this edge touches, over every declaration it holds. `12 of 19` says the second namespace holds the working parts of the first. Open crossings are counted under the table, not in the rows |
-| `declared` / `baselined` / `reported` | Declarations on this edge, by what became of each. A declaration reached from two namespaces is two rows and one finding, so these sum to more than the rule found. The line under the table gives the rule's own count, which is the survey's |
+| `declared` / `declared(test)` / `baselined` / `reported` | Declarations on this edge, by what became of each. `declared(test)` counts a crossing from a test file into a `shared(test)` declaration, which that scope admits. A declaration reached from two namespaces is two rows and one finding, so these sum to more than the rule found. The line under the table gives the rule's own count, which is the survey's |
 | `saturation`, in the `Qualify` table | How much of a namespace the naming rule is unsatisfied by. Near the top, the namespace name is usually what is wrong |
 
 | `-format` | For |

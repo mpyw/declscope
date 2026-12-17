@@ -532,7 +532,7 @@ func TestMalformed(t *testing.T) {
 				t.Errorf("file: took effect: %+v", f)
 			}
 
-			check("stray", directive.Stray(&ast.CommentGroup{List: []*ast.Comment{{Text: comment}}}))
+			check("stray", directive.Stray(&ast.CommentGroup{List: []*ast.Comment{{Text: comment}}}, false))
 		})
 	}
 }
@@ -562,7 +562,7 @@ func TestStray(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.comment, func(t *testing.T) {
 			g := &ast.CommentGroup{List: []*ast.Comment{{Text: tt.comment}}}
-			got := directive.Stray(g)
+			got := directive.Stray(g, false)
 			if len(got) != tt.want {
 				t.Errorf("got %d problems, want %d: %v", len(got), tt.want, got)
 			}
@@ -593,7 +593,7 @@ func TestStrayMessage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.comment, func(t *testing.T) {
-			got := directive.Stray(&ast.CommentGroup{List: []*ast.Comment{{Text: tt.comment}}})
+			got := directive.Stray(&ast.CommentGroup{List: []*ast.Comment{{Text: tt.comment}}}, false)
 			if len(got) != 1 || !strings.HasPrefix(got[0].Msg, tt.want) || got[0].Rule != rule.Directive {
 				t.Errorf("got %v, want one report starting %q", got, tt.want)
 			}

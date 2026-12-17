@@ -291,6 +291,28 @@ func TestSuggestedFixUnusedStrict(t *testing.T) {
 	analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, "fixunusedstrict")
 }
 
+// TestSuggestedFixUnusedUnderCrossedPrivate checks that the strict unused fix
+// on a field's redundant //declscope:private is offered while other takers of
+// the type's //declscope:private cross into another namespace. Their boundary
+// reports carry no fix, so the deletion waits on nothing. #471 first withheld
+// it, which changed a package with no shared(test) in it.
+//
+// RunWithSuggestedFixes compares only the files a fix edits, so a withheld
+// fix would pass it unseen. The fix is counted as well.
+func TestSuggestedFixUnusedUnderCrossedPrivate(t *testing.T) {
+	offered := 0
+	for _, r := range analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), declscope.Analyzer, "fixunusedprivateouter") {
+		for _, d := range r.Diagnostics {
+			if d.Category == string(rule.Unused) {
+				offered += len(d.SuggestedFixes)
+			}
+		}
+	}
+	if offered != 1 {
+		t.Errorf("the unused report on User.name offers %d fixes, want 1", offered)
+	}
+}
+
 // TestSuggestedFixUnusedStrictWithheld checks each reason the directive
 // rule's strict fix is withheld, with the report kept: a field whose type the
 // boundary fix widens (b.go), a spec whose block keeps a report the deletion
@@ -322,7 +344,12 @@ func TestSuggestedFixUnusedStrictSurplus(t *testing.T) {
 // fixesWantless collects what analysistest reports instead of failing, for a
 // fixture no single set of want comments describes: its variants disagree by
 // design.
-type fixesWantless struct{ errors []string }
+//
+//declscope:shared // sharedtest_test.go reads diagnostics per variant through it
+type fixesWantless struct {
+	//declscope:private
+	errors []string
+}
 
 func (w *fixesWantless) Errorf(format string, args ...any) {
 	w.errors = append(w.errors, fmt.Sprintf(format, args...))

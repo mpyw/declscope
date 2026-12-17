@@ -296,6 +296,9 @@ t_internal=(go test -count=1 . ./internal ./internal/directive ./internal/rule)
 t_config=(go test -count=1 . ./internal/config)
 t_shrink=(go test -count=1 ./internal/shrink)
 t_rename_selections=(go test -count=1 -run TestRenameSelections ./internal)
+# The checks of //declscope:shared(test): the table and the generated packages
+# in internal, the fixtures in the root package, and the directive parser.
+t_sharedtest=(go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive)
 t_shrink_judge=(go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink)
 
 controls() {
@@ -353,13 +356,13 @@ control "rules.boundary: off silences surplus" internal/surplus.go \
     's/\tif !opts\.Surplus\.Reports\(\) \{\n\t\treturn token\.NoPos, "", false/\tif !opts.Surplus.Reports() || !opts.Boundary.Reports() {\n\t\treturn token.NoPos, "", false/' \
     "${t_internal[@]}"
 control "rules.surplus: off silences boundary" internal/finding.go \
-    's/return opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && len\(c\.crossings\(t\)\) > 0/return opts.Boundary.Reports() \&\& opts.Surplus.Reports() \&\& t.scope == scope.Private \&\& len(c.crossings(t)) > 0/' \
+    's/return opts\.Boundary\.Reports\(\) && len\(c\.violations\(t\)\) > 0/return opts.Boundary.Reports() \&\& opts.Surplus.Reports() \&\& len(c.violations(t)) > 0/' \
     "${t_internal[@]}"
 control "rules.boundary: off is not read" internal/finding.go \
-    's/return opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && len\(c\.crossings\(t\)\) > 0/return t.scope == scope.Private \&\& len(c.crossings(t)) > 0/' \
+    's/return opts\.Boundary\.Reports\(\) && len\(c\.violations\(t\)\) > 0/return len(c.violations(t)) > 0/' \
     "${t_internal[@]}"
 control "a use from the same namespace crosses" internal/finding.go \
-    's/return opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && len\(c\.crossings\(t\)\) > 0/return opts.Boundary.Reports() \&\& t.scope == scope.Private \&\& len(c.refs[t.obj]) > 0/' \
+    's/return opts\.Boundary\.Reports\(\) && len\(c\.violations\(t\)\) > 0/return opts.Boundary.Reports() \&\& t.scope == scope.Private \&\& len(c.refs[t.obj]) > 0/' \
     "${t_internal[@]}"
 
 
@@ -378,10 +381,10 @@ control "exportedness does not fix the scope a directive is judged against" inte
     "${t_internal[@]}"
 # The boundary fix (boundaryFindingFixOffered, unboundAtScopeSite).
 control "the boundary fix is offered where a level stated the scope" internal/finding.go \
-    's/\tif t\.boundAt != boundAtDefault \{\n\t\treturn false\n/\tif false \&\& t.boundAt != boundAtDefault {\n\t\treturn false\n/' \
+    's/\t\t\/\/ level that stated private\.\n\t\treturn 0, false\n/\t\t\/\/ level that stated private.\n\t\treturn scope.Shared, true\n/' \
     "${t_internal[@]}"
 control "a type's fix is offered over a member's own shared" internal/finding.go \
-    's/return t\.kind != kindType \|\| !c\.unboundAtScopeSite\(opts, t, scope\.Shared\)/return t.kind != kindType || len(c.targets) >= 0/' \
+    's/\tif t\.kind == kindType && c\.unboundAtScopeSite\(opts, t, to\) \{\n\t\treturn 0, false/\tif false \&\& t.kind == kindType \&\& c.unboundAtScopeSite(opts, t, to) {\n\t\treturn 0, false/' \
     "${t_internal[@]}"
 control "a member's directive that decides nothing withholds the type's fix" internal/scopesite.go \
     's/m\.boundAt == boundAtDecl && m\.decided && m\.scope == to/m.boundAt == boundAtDecl \&\& m.scope == to/' \
@@ -391,7 +394,7 @@ control "rules.unused: off withholds the type's fix" internal/scopesite.go \
     "${t_internal[@]}"
 # The member's own fix (subsumedByReport).
 control "a member is fixed beside its widened type" internal/report.go \
-    's/\tif widened\[t\.ownerObj\] \{/\tif false \&\& widened[t.ownerObj] {/' \
+    's/\tif to, ok := widened\[t\.ownerObj\]; ok && f\.insert <= to \{/\tif to, ok := widened[t.ownerObj]; false \&\& ok \&\& f.insert <= to {/' \
     "${t_internal[@]}"
 control "the partial pass fixes a member of a type the default left private" internal/report.go \
     's/owner\.boundAt == boundAtDefault && c\.unseen\(pass\)\.all/owner.boundAt == boundAtDefault \&\& c.unseen(pass).all \&\& false/' \
@@ -404,13 +407,13 @@ control "a pass that cannot read every file narrows" internal/surplus.go \
     's/\tif s\.blind \{\n\t\treturn nil\n\t\}\n\tif c\.surplusMembers == nil \{/\tif false \&\& s.blind {\n\t\treturn nil\n\t}\n\tif c.surplusMembers == nil {/' \
     "${t_internal[@]}"
 control "an exported member is narrowed" internal/surplus.go \
-    's/return !isExported\(t\.obj\.Name\(\)\) && t\.boundAt == boundAtDefault &&/return t.boundAt == boundAtDefault \&\&/' \
+    's/return !isExported\(t\.obj\.Name\(\)\) && t\.boundAt != boundAtDecl &&/return t.boundAt != boundAtDecl \&\&/' \
     "${t_internal[@]}"
 control "an ignore of surplus does not excuse a member" internal/surplus.go \
-    's/!s\.reachesOutside\(c, t\) && !c\.ignoreWouldSilence\(t, rule\.Surplus\)/!s.reachesOutside(c, t) \&\& !c.ignoreWouldSilence(t, rule.Boundary)/' \
+    's/s\.needs\(c, t\) < to && !c\.ignoreWouldSilence\(t, rule\.Surplus\)/s.needs(c, t) < to \&\& !c.ignoreWouldSilence(t, rule.Boundary)/' \
     "${t_internal[@]}"
 control "a member is narrowed beside an excused name on its line" internal/surplus.go \
-    's/if !slices\.ContainsFunc\(names, func\(t \*target\) bool \{ return !wide\(t\) \}\) \{/if wide(names[0]) {/' \
+    's/(for _, names := range surplusEntries\(c\.surplusMembers\[typ\.obj\]\) \{\n\t\t)if slices\.ContainsFunc\(names, func\(t \*target\) bool \{ return !wide\(t\) \}\) \{/$1if !wide(names[0]) {/' \
     "${t_internal[@]}"
 
 # The chain of config files (resolve, File.Apply, FindChain).
@@ -474,26 +477,26 @@ control "the deletion promotes a discarded scope directive" internal/scopesite.g
     's/\tif !s\.redundant\(\) \|\| s\.dir\.HasExtraScope \{/\tif !s.redundant() {/' \
     "${t_internal[@]}"
 control "the deletion hands a declaration to a shared directive surplus judges" internal/scopesite.go \
-    's/\t\t\tif surplusReads && outer\.dir\.Scope == scope\.Shared \{/\t\t\tif false \&\& surplusReads \&\& outer.dir.Scope == scope.Shared {/' \
+    's/\t\t\tif surplusReads && outer\.dir\.Scope != scope\.Private \{/\t\t\tif false \&\& surplusReads \&\& outer.dir.Scope != scope.Private {/' \
     "${t_internal[@]}"
 # The guards of the deletion that read uses.
 control "the deletion moves a boundary report" internal/scopesite.go \
-    's/\t\tif r\.opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && r\.crosses\(t\) \{/\t\tif false \&\& r.opts.Boundary.Reports() \&\& t.scope == scope.Private \&\& r.crosses(t) {/' \
+    's/\t\tif r\.opts\.Boundary\.Reports\(\) && r\.violates\(t\) \{/\t\tif false \&\& r.opts.Boundary.Reports() \&\& r.violates(t) {/' \
     "${t_internal[@]}"
 control "rules.boundary: off still withholds the deletion" internal/scopesite.go \
-    's/\t\tif r\.opts\.Boundary\.Reports\(\) && t\.scope == scope\.Private && r\.crosses\(t\) \{/\t\tif t.scope == scope.Private \&\& r.crosses(t) {/' \
+    's/\t\tif r\.opts\.Boundary\.Reports\(\) && r\.violates\(t\) \{/\t\tif r.violates(t) {/' \
     "${t_internal[@]}"
 control "a name in a file the build excludes is not a crossing to the deletion" internal/scopesite.go \
-    's/\tif r\.c\.mayCrossUnseen\(r\.pass, t\) \{\n\t\treturn true\n\t\}\n//' \
+    's/\tif r\.c\.mayViolateUnseen\(r\.pass, t\) \{\n\t\treturn true\n\t\}\n//' \
     "${t_internal[@]}"
 control "a pass that cannot read every file offers the deletion" internal/scopesite.go \
     's/\tif r\.c\.unseen\(r\.pass\)\.all \{\n\t\treturn false/\tif false \&\& r.c.unseen(r.pass).all {\n\t\treturn false/' \
     "${t_internal[@]}"
 control "the deletion hands a field to its widened type" internal/scopesite.go \
-    's/\t\tif t\.contained && r\.widened\[t\.ownerObj\] && s\.dir\.Scope == scope\.Private \{/\t\tif false \&\& t.contained \&\& r.widened[t.ownerObj] \&\& s.dir.Scope == scope.Private {/' \
+    's/\t\tif to, ok := r\.widened\[t\.ownerObj\]; ok && t\.contained && to != s\.dir\.Scope \{/\t\tif to, ok := r.widened[t.ownerObj]; false \&\& ok \&\& t.contained \&\& to != s.dir.Scope {/' \
     "${t_internal[@]}"
 control "a widened type withholds the deletion of a field's //declscope:shared" internal/scopesite.go \
-    's/\t\tif t\.contained && r\.widened\[t\.ownerObj\] && s\.dir\.Scope == scope\.Private \{/\t\tif t.contained \&\& r.widened[t.ownerObj] {/' \
+    's/\t\tif to, ok := r\.widened\[t\.ownerObj\]; ok && t\.contained && to != s\.dir\.Scope \{/\t\tif _, ok := r.widened[t.ownerObj]; ok \&\& t.contained {/' \
     "${t_internal[@]}"
 control "the deletion leaves an ignore of surplus answering nothing" internal/scopesite.go \
     's/\t\tif surplusReads && r\.c\.ignoreWouldSilence\(t, rule\.Surplus\) \{/\t\tif false \&\& surplusReads \&\& r.c.ignoreWouldSilence(t, rule.Surplus) {/' \
@@ -513,16 +516,16 @@ control "an ignore that answers another is still reported" internal/ignore.go \
     "${t_internal[@]}"
 # surplus (computeSurplus, computeSurplusDeclarations, surplusEnclosed).
 control "an exported declaration keeps no directive alive" internal/surplus.go \
-    's/return isExported\(t\.obj\.Name\(\)\) \|\| s\.reachesOutside\(c, t\) \}\) \{/return s.reachesOutside(c, t) }) {/' \
+    's/if stated == scope\.Shared && isExported\(t\.obj\.Name\(\)\) \{/if false \&\& stated == scope.Shared \&\& isExported(t.obj.Name()) {/' \
     "${t_internal[@]}"
 control "strict reports a declaration another namespace reaches" internal/surplus.go \
-    's/\t\t\t!s\.reachesOutside\(c, t\) && !t\.namedByToolchain\(pass\.Pkg\)/\t\t\t!t.namedByToolchain(pass.Pkg)/' \
+    's/\t\t\tneed\(t\) < t\.scope && !t\.namedByToolchain\(pass\.Pkg\)/\t\t\t!t.namedByToolchain(pass.Pkg)/' \
     "${t_internal[@]}"
 control "strict reports under a directive loose reports" internal/surplus.go \
-    's/return surplusEnclosed\(opts, t\) && !s\.fired\[t\.boundBy\.ScopePos\] &&/return surplusEnclosed(opts, t) \&\&/' \
+    's/return surplusEnclosed\(opts, t\) && !leaving\[t\] && !s\.fired\[t\.boundBy\.ScopePos\] &&/return surplusEnclosed(opts, t) \&\& !leaving[t] \&\&/' \
     "${t_internal[@]}"
 control "strict judges under the shared default" internal/surplus.go \
-    's/t\.scope != scope\.Shared \|\| opts\.Unexported != scope\.Private \{/t.scope != scope.Shared {/' \
+    's/if isExported\(t\.obj\.Name\(\)\) \|\| t\.scope <= opts\.Unexported \{/if isExported(t.obj.Name()) || t.scope == scope.Private {/' \
     "${t_internal[@]}"
 control "a pass that cannot read every file judges surplus" internal/surplus.go \
     's/\tif !c\.surplusSeesEveryFile\(pass\) \{/\tif false \&\& !c.surplusSeesEveryFile(pass) {/' \
@@ -734,6 +737,55 @@ control "collect counts no test file with the test files" internal/collect.go \
 control "the report widens a type whose fix is withheld" internal/report.go \
     's/\t\t\tif f\.widens\(t\) \{/\t\t\tif f.rule == rule.Boundary \&\& t.kind == kindType {/' \
     "${t_internal[@]}"
+# //declscope:shared(test) (#471).
+control "shared(test) admits non-test uses" internal/scope/scope.go \
+    's/\tcase SharedTest:\n\t\treturn u\.SameNamespace \|\| u\.Test\n/\tcase SharedTest:\n\t\treturn true\n/' \
+    "${t_sharedtest[@]}"
+control "the non-test variant reads shared(test) as shared" internal/finding.go \
+    's/\tif c\.boundaryFindingFires\(opts, t\) \{\n\t\tout = append/\tif c.boundaryFindingFires(opts, t) \&\& !(t.scope == scope.SharedTest \&\& c.unseen(pass).all) {\n\t\tout = append/' \
+    "${t_sharedtest[@]}"
+control "the boundary fix inserts shared for a test-only use" internal/finding.go \
+    's/\tto := c\.crossingsNeed\(t\)\n/\tto := scope.Shared\n/' \
+    "${t_sharedtest[@]}"
+control "surplus leaves a test-only shared alone" internal/surplus.go \
+    's/\treturn t\.narrowest\(uses\.\.\.\)\n\}/\tif n := t.narrowest(uses...); n != scope.SharedTest {\n\t\treturn n\n\t}\n\treturn scope.Shared\n}/' \
+    "${t_sharedtest[@]}"
+control "the fix overwrites an own shared(test)" internal/finding.go \
+    's/\tcase t\.enclosed\(\) && t\.scope == scope\.SharedTest:\n\t\treturn scope\.Shared, c\.boundaryFindingEnclosedFixOffered/\tcase t.scope == scope.SharedTest:\n\t\treturn scope.Shared, c.boundaryFindingEnclosedFixOffered/' \
+    "${t_sharedtest[@]}"
+control "tests are decided by namespace instead of file name" internal/subject.go \
+    's/return scope\.Use\{Test: r\.file\.isTest\(\),/return scope.Use{Test: strings.HasPrefix(r.file.ns, "test"),/' \
+    "${t_sharedtest[@]}"
+control "test → test uses are admitted" internal/subject.go \
+    's/\t\tif !t\.scope\.Admits\(useOf\(t, r\)\) \{/\t\tif !t.scope.Admits(useOf(t, r)) \&\& !(t.file.isTest() \&\& r.file.isTest()) {/' \
+    "${t_sharedtest[@]}"
+control "a test file's declaration is fixed with shared(test)" internal/subject.go \
+    's/\tif s == scope\.SharedTest && t\.file\.isTest\(\) \{/\tif false \&\& s == scope.SharedTest \&\& t.file.isTest() {/' \
+    "${t_sharedtest[@]}"
+control "shared(test) is accepted in a test file" internal/directive/directive.go \
+    's/\t\tif d\.test && s == scope\.SharedTest \{/\t\tif false \&\& d.test \&\& s == scope.SharedTest {/; s/\t\t\tif test && keyword == scope\.SharedTest\.String\(\) \{/\t\t\tif false \&\& test \&\& keyword == scope.SharedTest.String() {/' \
+    "${t_sharedtest[@]}"
+control "a spacing variant is accepted" internal/directive/directive.go \
+    's/\(!isScope \|\| !strings\.HasPrefix\(arg, "\("\)\)/(!isScope || !strings.HasPrefix(arg, "(") || arg == "(test)")/' \
+    "${t_sharedtest[@]}"
+control "an interface conversion counts from where the type is declared" internal/surplus.go \
+    's/\t\tif tv\.IsType\(\) \{\n\t\t\tif i, ok := tv\.Type\.Underlying\(\)\.\(\*types\.Interface\); ok \{\n\t\t\t\tinterfaces = append\(interfaces, i\)\n\t\t\t\}\n\t\t\tcontinue\n\t\t\}\n//' \
+    "${t_sharedtest[@]}"
+control "a type's fix under an enclosing shared(test) narrows no member" internal/surplus.go \
+    's/return !isExported\(t\.obj\.Name\(\)\) && t\.boundAt != boundAtDecl &&/return !isExported(t.obj.Name()) \&\& t.boundAt == boundAtDefault \&\&/' \
+    "${t_sharedtest[@]}"
+control "a silenced boundary report moves a declaration off shared(test)" internal/finding.go \
+    's/\t\tif c\.ignoreWouldSilence\(t, rule\.Boundary\) \|\| /\t\tif false \&\& c.ignoreWouldSilence(t, rule.Boundary) || /' \
+    "${t_sharedtest[@]}"
+control "surplus counts a declaration as leaving shared(test) whether or not a fix moves it" internal/surplus.go \
+    's/\tleaving := c\.surplusLeaving\(pass, opts\)\n\tfor pos, group := range groups \{/\tleaving := c.findingMovedOffSharedTest(func(t *target) bool { return s.needs(c, t) > scope.SharedTest })\n\tfor pos, group := range groups {/' \
+    "${t_sharedtest[@]}"
+control "the variant without the tests defers every fix under shared(test)" internal/finding.go \
+    's/\tif c\.unseen\(pass\)\.all && \(t\.kind == kindType \|\| t\.contained\) \{/\tif c.unseen(pass).all {/' \
+    "${t_sharedtest[@]}"
+control "a declaration the boundary fix moves off shared(test) keeps it in surplus" internal/surplus.go \
+    's/\t\t\tif leaving\[t\] \{\n\t\t\t\t\/\/ A member moves with its type/\t\t\tif false \&\& leaving[t] {\n\t\t\t\t\/\/ A member moves with its type/' \
+    "${t_sharedtest[@]}"
 }
 
 # Count the controls this run takes, so that each line can say how far it is.

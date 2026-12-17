@@ -3,6 +3,7 @@ package internal
 import (
 	"fmt"
 	"go/token"
+	"go/types"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,6 +35,11 @@ type finding struct {
 	// or not rules.naming.fix lets -fix apply it. The survey reports it, so a
 	// repository can see what opting in would rename before it does.
 	renamable bool
+	// insert is the scope a boundary finding's fix states, when it carries
+	// one. report.go reads it to tell which member fixes a type's fix in the
+	// same run makes redundant. A finding with no fix leaves it at the zero
+	// Scope, private, and nothing reads it then.
+	insert scope.Scope
 	// settledBy is the type whose own finding stands in for this one, when
 	// that finding is not absorbed by the baseline. See settled.
 	//
@@ -75,8 +81,8 @@ func (f finding) key(pass *analysis.Pass, t *target) baseline.Key {
 	}
 }
 
-// widens reports whether this finding's fix widens the declaration to shared
-// scope, and with it every member the declaration contains. Only a type
+// widens reports whether this finding's fix widens the declaration to
+// f.insert, and with it every member the declaration contains. Only a type
 // contains members, and only an inserted directive widens: a rename changes
 // no reach at all.
 //
@@ -120,17 +126,24 @@ func (c *collection) findingsOf(pass *analysis.Pass, opts Options, t *target) []
 }
 
 // boundaryFindingFires reports whether the boundary rule reports t: the rule
-// is on, t is private to its namespace, and another namespace uses it. It is
-// the whole gate, and it reads no other rule's switch.
+// is on, and another namespace uses t where its scope does not admit the use
+// (violations). It is the whole gate, and it reads no other rule's switch.
 func (c *collection) boundaryFindingFires(opts Options, t *target) bool {
-	return opts.Boundary.Reports() && t.scope == scope.Private && len(c.crossings(t)) > 0
+	return opts.Boundary.Reports() && len(c.violations(t)) > 0
 }
 
 // boundaryFinding words the boundary rule's finding on t, and offers its fix.
 // boundaryFindingFires decides whether there is one.
 func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *target) finding {
-	offenders := c.crossings(t)
+	offenders := c.violations(t)
 	f := finding{rule: rule.Boundary, decl: t.name(), pos: t.ident.Pos()}
+	// A shared(test) declaration admits a test file, so the use it is
+	// reported for is in a non-test file, and the message says so: the
+	// namespace named holds test files too.
+	from := fileInFinding(offenders[0].file)
+	if t.scope == scope.SharedTest {
+		from += " outside its tests"
+	}
 	// The message names the level that decided, not the level a reader might
 	// assume: a field takes its type's directive and any declaration takes its
 	// file's, and naming the declaration's own would point at a comment that is
@@ -138,16 +151,16 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 	switch t.boundAt {
 	case boundAtDecl:
 		f.msg = fmt.Sprintf("%s %s is declared %s by %s, but is used from %s",
-			t.kind, t.name(), t.scope, t.scope.Directive(), fileInFinding(offenders[0].file))
+			t.kind, t.name(), t.scope, t.scope.Directive(), from)
 	case boundAtContainer:
 		f.msg = fmt.Sprintf("%s %s is declared %s by %s on %s, but is used from %s",
-			t.kind, t.name(), t.scope, t.scope.Directive(), t.owner, fileInFinding(offenders[0].file))
+			t.kind, t.name(), t.scope, t.scope.Directive(), t.owner, from)
 	case boundAtFile:
 		f.msg = fmt.Sprintf("%s %s is declared %s by the file's %s, but is used from %s",
-			t.kind, t.name(), t.scope, t.scope.Directive(), fileInFinding(offenders[0].file))
+			t.kind, t.name(), t.scope, t.scope.Directive(), from)
 	default:
 		f.msg = fmt.Sprintf("%s %s is private to %s, but is used from %s",
-			t.kind, t.name(), fileInFinding(t.file), fileInFinding(offenders[0].file))
+			t.kind, t.name(), fileInFinding(t.file), from)
 	}
 	for _, r := range offenders {
 		f.related = append(f.related, analysis.RelatedInformation{
@@ -157,51 +170,205 @@ func (c *collection) boundaryFinding(pass *analysis.Pass, opts Options, t *targe
 		})
 	}
 
-	if !c.boundaryFindingFixOffered(opts, t) {
+	to, ok := c.boundaryFindingFix(pass, opts, t)
+	if !ok {
 		return f
 	}
-	fix := c.directiveInsertionFix(pass, t, scope.Shared)
+	fix := c.directiveInsertionFix(pass, t, to)
+	f.insert = to
 	// The directive reaches the type's members too, so under strict a member
-	// no other namespace reads would come out of this fix shared, and
-	// surplus would report what -fix had just written. The fix narrows those
-	// members in the same edit, which is the state the two rules agree on;
-	// surplus.go decides which members they are.
+	// no other namespace reads, or only tests read, would come out of this fix
+	// wider than it needs, and surplus would report what -fix had just
+	// written. The fix narrows those members in the same edit, which is the
+	// state the two rules agree on; surplus.go decides which members they are
+	// and to what.
 	if t.kind == kindType {
-		var names []string
-		for _, m := range c.surplusNarrowedByTypeFix(pass, opts, t) {
-			fix.TextEdits = append(fix.TextEdits, c.directiveInsertion(pass, m, scope.Private, m.doc))
-			names = append(names, m.name())
+		byScope := map[scope.Scope][]string{}
+		for _, n := range c.surplusNarrowedByTypeFix(pass, opts, t, to) {
+			fix.TextEdits = append(fix.TextEdits, c.directiveInsertion(pass, n.t, n.to, n.t.doc))
+			byScope[n.to] = append(byScope[n.to], n.t.name())
 		}
-		if len(names) > 0 {
-			fix.Message += ", and " + scope.Private.Directive() + " to " + strings.Join(names, ", ")
+		for _, s := range scope.All {
+			if names := byScope[s]; len(names) > 0 {
+				fix.Message += ", and " + s.Directive() + " to " + strings.Join(names, ", ")
+			}
 		}
 	}
 	f.fixes = append(f.fixes, fix)
 	return f
 }
 
-// boundaryFindingFixOffered reports whether the boundary finding on t carries the fix
-// that inserts //declscope:shared on it. It is the whole guard, apart from what
-// report.go drops (subsumedByReport).
-func (c *collection) boundaryFindingFixOffered(opts Options, t *target) bool {
+// boundaryFindingFix returns the scope the fix on the boundary finding on t
+// states, when the finding carries one. It is the whole guard, apart from
+// what report.go drops (subsumedByReport).
+//
+// The scope is the narrowest that admits every crossing: shared(test) when
+// every use from another namespace is in a test file, shared otherwise.
+// Writing shared for a test would widen production code for nobody's sake.
+func (c *collection) boundaryFindingFix(pass *analysis.Pass, opts Options, t *target) (scope.Scope, bool) {
 	// When the author stated the scope ON THE DECLARATION, the conflict is
 	// between two explicit decisions and only they can resolve it: surplus
-	// would have -fix silently overwrite the directive they wrote.
-	//
-	// A scope inherited from the containing type or from the file is a default,
-	// and a directive inserted on the declaration states an exception to it
-	// rather than overwriting a decision — but inserting one would also leave
-	// the outer directive binding one declaration fewer, which can make it
-	// unused. Offering the fix there would produce a diagnostic that did not
-	// exist before, so it is withheld at every level that supplied the scope.
-	if t.boundAt != boundAtDefault {
-		return false
+	// would have -fix silently overwrite the directive they wrote. An own
+	// //declscope:shared(test) that a non-test file uses is such a decision
+	// too, and is reported with no fix, as an own //declscope:private is.
+	switch {
+	case t.boundAt == boundAtDefault:
+		return c.boundaryFindingDefaultFix(pass, opts, t)
+	case t.enclosed() && t.scope == scope.SharedTest:
+		return scope.Shared, c.boundaryFindingEnclosedFixOffered(pass, opts, t)
+	default:
+		// A private scope inherited from the containing type or from the file
+		// is a default, and a directive inserted on the declaration would
+		// state an exception to it rather than overwrite a decision — but it
+		// would also leave the outer directive binding one declaration fewer,
+		// which can make it unused. Offering the fix there would produce a
+		// diagnostic that did not exist before, so it is withheld at every
+		// level that stated private.
+		return 0, false
+	}
+}
+
+// boundaryFindingDefaultFix is the fix on a declaration whose scope the configured
+// default decided.
+func (c *collection) boundaryFindingDefaultFix(pass *analysis.Pass, opts Options, t *target) (scope.Scope, bool) {
+	to := c.crossingsNeed(t)
+	// A file the build excludes is read for its names alone. One that is not
+	// a test file and writes t's name may use it from production code, which
+	// shared(test) would not admit in the build that reads it.
+	if to == scope.SharedTest && c.mayCrossUnseenOutsideTests(pass, t) {
+		to = scope.Shared
+	}
+	// An exported member of the type that states no scope takes the type's
+	// once the type has one, where its exportedness made it shared before.
+	// The boundary rule never judged it, so a use outside the tests would be
+	// a new report. The type's scope must admit its uses too.
+	if to == scope.SharedTest && t.kind == kindType && slices.ContainsFunc(c.targets, func(m *target) bool {
+		return m.contained && m.ownerObj == t.obj && m.boundAt == boundAtDefault && isExported(m.obj.Name()) &&
+			c.crossingsNeed(m) == scope.Shared
+	}) {
+		to = scope.Shared
 	}
 	// Widening a type also decides what its members' own directives bind. A
-	// member's //declscope:shared that the widened type would leave binding
-	// nothing withholds the fix for the same reason, and nothing then subsumes
-	// the fix of a member that crosses, so each such member gets its own.
-	return t.kind != kindType || !c.unboundAtScopeSite(opts, t, scope.Shared)
+	// member's directive naming the new scope, which the widened type would
+	// leave binding nothing, withholds the fix for the same reason, and
+	// nothing then subsumes the fix of a member that crosses, so each such
+	// member gets its own.
+	if t.kind == kindType && c.unboundAtScopeSite(opts, t, to) {
+		return 0, false
+	}
+	return to, true
+}
+
+// boundaryFindingEnclosedFixOffered reports whether a declaration that takes
+// shared(test) from its type, its block or its file, and that a non-test
+// file of another namespace uses, gets //declscope:shared written on it. That
+// states an exception to the enclosing directive, which stays the author's
+// decision for everything else it reaches. boundaryFindingEnclosedOffers
+// decides which ones.
+func (c *collection) boundaryFindingEnclosedFixOffered(pass *analysis.Pass, opts Options, t *target) bool {
+	// A type's fix narrows its members in the same edit, and which ones
+	// turns on their uses from test files (surplusNarrowedByTypeFix); a
+	// member's fix is subsumed by its type's. The pass without the test
+	// files would offer a type's fix without the narrowing, and the driver
+	// applies what either variant offers. The test variant, which sees every
+	// file, decides those alone.
+	if c.unseen(pass).all && (t.kind == kindType || t.contained) {
+		return false
+	}
+	return c.boundaryFindingEnclosedOffers(pass, opts)[t]
+}
+
+// boundaryFindingEnclosedOffers is every declaration under an enclosing
+// shared(test) whose boundary fix is offered. It reads no test file, so each
+// variant computes the same set.
+//
+// A fix is not offered where its report is silenced by an ignore or the
+// baseline, since nothing then applies it, or where widening a type would
+// leave a member's own directive binding nothing. Nor is it offered where it
+// would leave the enclosing directive binding nothing, or reword its unused
+// report: the unused rule would then report what -fix had just made. Every
+// fix of the run under one directive is counted together, since each is
+// decided against the source before any of them.
+func (c *collection) boundaryFindingEnclosedOffers(pass *analysis.Pass, opts Options) map[*target]bool {
+	candidate := func(t *target) bool {
+		// boundaryFindingFix asks only of a declaration that takes
+		// shared(test) from an enclosing directive, and
+		// findingMovedOffSharedTest moves only those.
+		if t.scope != scope.SharedTest || !c.boundaryFindingFires(opts, t) {
+			return false
+		}
+		if c.ignoreWouldSilence(t, rule.Boundary) || opts.Baseline.Has(finding{rule: rule.Boundary, decl: t.name()}.key(pass, t)) {
+			return false
+		}
+		return t.kind != kindType || !c.unboundAtScopeSite(opts, t, scope.Shared)
+	}
+	moved := map[*target]scope.Scope{}
+	for t := range c.findingMovedOffSharedTest(candidate) {
+		moved[t] = scope.Shared
+	}
+	boundBefore, boundAfter := map[token.Pos]bool{}, map[token.Pos]bool{}
+	for _, o := range c.targets {
+		if !o.decided {
+			continue
+		}
+		boundBefore[o.boundBy.ScopePos] = true
+		if _, ok := moved[o]; !ok {
+			boundAfter[o.boundBy.ScopePos] = true
+		}
+	}
+	out := map[*target]bool{}
+	for _, t := range c.targets {
+		pos := t.boundBy.ScopePos
+		if candidate(t) && (boundAfter[pos] || !boundBefore[pos] && !c.rewordedAtScopeSite(opts, t.boundBy, moved)) {
+			out[t] = true
+		}
+	}
+	return out
+}
+
+// boundaryFindingEnclosedWidenings is every declaration a boundary fix in this
+// run widens to shared from an enclosing //declscope:shared(test), with what
+// moves with it (findingMovedOffSharedTest).
+//
+//declscope:shared // surplus.go counts them with what strict narrows under the same directive
+func (c *collection) boundaryFindingEnclosedWidenings(pass *analysis.Pass, opts Options) map[*target]scope.Scope {
+	offers := c.boundaryFindingEnclosedOffers(pass, opts)
+	out := map[*target]scope.Scope{}
+	for t := range c.findingMovedOffSharedTest(func(t *target) bool { return offers[t] }) {
+		out[t] = scope.Shared
+	}
+	return out
+}
+
+// findingMovedOffSharedTest is every declaration a //declscope:shared written above
+// an outgrown declaration would move off the enclosing directive it takes
+// its scope from. An outgrown declaration takes shared(test) from a directive
+// it did not write itself, and outgrown says it needs more. The directive
+// written above it reaches the names that share its line, and a type's
+// members that state no scope of their own then take it from the type.
+func (c *collection) findingMovedOffSharedTest(outgrown func(*target) bool) map[*target]bool {
+	anchors := map[token.Pos]bool{}
+	for _, t := range c.targets {
+		if t.scope == scope.SharedTest && t.enclosed() && outgrown(t) {
+			anchors[t.anchor] = true
+		}
+	}
+	out := map[*target]bool{}
+	widenedTypes := map[types.Object]bool{}
+	for _, t := range c.targets {
+		if anchors[t.anchor] {
+			out[t] = true
+			if t.kind == kindType {
+				widenedTypes[t.obj] = true
+			}
+		}
+	}
+	for _, m := range c.targets {
+		if m.contained && widenedTypes[m.ownerObj] && m.boundAt != boundAtDecl {
+			out[m] = true
+		}
+	}
+	return out
 }
 
 // qualifyFinding requires a package-level declaration to carry its namespace

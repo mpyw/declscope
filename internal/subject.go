@@ -174,6 +174,15 @@ type target struct {
 	fromBlock bool
 }
 
+// enclosed reports whether t takes its scope from a directive it did not
+// write itself: its type's, its block's, or its file's. A fix that writes a
+// directive on t states an exception to that directive rather than
+// overwriting an author's decision about t.
+func (t *target) enclosed() bool {
+	return t.boundAt == boundAtContainer || t.boundAt == boundAtFile ||
+		t.boundAt == boundAtDecl && t.fromBlock
+}
+
 // foreignMethod reports whether this is a method with a receiver whose type is
 // declared in another namespace. A local method is read through a receiver that
 // names the unit holding it, so the namespace is already at the call site. A
@@ -247,6 +256,50 @@ func (c *collection) crossings(t *target) []ref {
 		}
 	}
 	return out
+}
+
+// useOf is a use of t from r, as a scope admits it: whether r is in a
+// _test.go file, and whether that file is in t's namespace. Nothing else
+// about a use decides it: not the namespace's name, its subject, a GOOS
+// suffix, or the form of the use.
+func useOf(t *target, r ref) scope.Use {
+	return scope.Use{Test: r.file.isTest(), SameNamespace: r.file.key() == t.file.key()}
+}
+
+// violations returns the crossings of t that its scope does not admit: the
+// uses the boundary rule reports. A private declaration admits none of its
+// crossings, a shared(test) one admits those written in a _test.go file, and
+// a shared one admits all of them.
+func (c *collection) violations(t *target) []ref {
+	var out []ref
+	for _, r := range c.crossings(t) {
+		if !t.scope.Admits(useOf(t, r)) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// crossingsNeed is the narrowest scope that admits every crossing of t, the
+// scope a fix states when it widens t for them.
+func (c *collection) crossingsNeed(t *target) scope.Scope {
+	var uses []scope.Use
+	for _, r := range c.crossings(t) {
+		uses = append(uses, useOf(t, r))
+	}
+	return t.narrowest(uses...)
+}
+
+// narrowest is the narrowest scope t can state that admits every use in
+// uses. A test file's declaration cannot state shared(test): only a test
+// file can use it, so a use from another test file needs shared there, as it
+// always has.
+func (t *target) narrowest(uses ...scope.Use) scope.Scope {
+	s := scope.Narrowest(uses...)
+	if s == scope.SharedTest && t.file.isTest() {
+		return scope.Shared
+	}
+	return s
 }
 
 // declaresSomething reports whether the file holds anything at all beyond its
@@ -382,9 +435,10 @@ type collection struct {
 	typeSets implicitfield.Sets
 	// unkeyedGuessed is every field an unkeyed literal in another namespace
 	// may write, through a type parameter whose type set could not be
-	// computed. It is no ref: the guess may name a struct the literal does
-	// not write, so it reports no crossing, and surplus counts it as reach.
-	unkeyedGuessed map[types.Object]bool
+	// computed, with where each such literal is. It is not in refs: the guess
+	// may name a struct the literal does not write, so it reports no
+	// crossing, and surplus counts it as reach from the file it is in.
+	unkeyedGuessed map[types.Object][]ref
 }
 
 // origin maps an instantiated field or method back to the object declared in
@@ -475,6 +529,11 @@ type unseenFiles struct {
 	//declscope:shared // rename.go and scopesite.go check names against it; surplus.go defers on any
 	names map[string]bool
 
+	// nonTestNames is the part of names written in a file that is not a
+	// _test.go file. A shared(test) declaration admits a use from an unseen
+	// test file, and not one from these.
+	nonTestNames map[string]bool
+
 	// linknamed is every local name a //go:linkname or //export directive in
 	// an unseen file that was read binds. names misses it, since a directive
 	// is a comment. A rename of such a name is withheld: the build that keeps
@@ -509,7 +568,36 @@ type unseenFiles struct {
 // reaches a field. A guessed type set counts, since this errs toward a
 // crossing.
 func (c *collection) mayCrossUnseen(pass *analysis.Pass, t *target) bool {
-	names := c.unseen(pass).names
+	return c.mayCrossUnseenFrom(pass, t, c.unseen(pass).names)
+}
+
+// mayViolateUnseen reports whether a file this pass does not read may use t
+// where its scope does not admit the use: mayCrossUnseen, with a name in an
+// unseen test file admitted by shared(test), and every name admitted by
+// shared.
+func (c *collection) mayViolateUnseen(pass *analysis.Pass, t *target) bool {
+	switch t.scope {
+	case scope.Private:
+		return c.mayCrossUnseen(pass, t)
+	case scope.SharedTest:
+		return c.mayCrossUnseenFrom(pass, t, c.unseen(pass).nonTestNames)
+	case scope.Shared:
+		// It admits every use.
+	}
+	return false
+}
+
+// mayCrossUnseenOutsideTests reports whether an unseen file that is not a
+// _test.go file may cross into t, which shared(test) would not admit.
+func (c *collection) mayCrossUnseenOutsideTests(pass *analysis.Pass, t *target) bool {
+	return c.mayCrossUnseenFrom(pass, t, c.unseen(pass).nonTestNames)
+}
+
+// mayCrossUnseenFrom is mayCrossUnseen over the names of some of the unseen
+// files.
+//
+//declscope:private // the three questions above share it
+func (c *collection) mayCrossUnseenFrom(pass *analysis.Pass, t *target, names map[string]bool) bool {
 	if names[t.obj.Name()] {
 		return true
 	}
@@ -566,7 +654,7 @@ func (c *collection) unseen(pass *analysis.Pass) *unseenFiles {
 	if c.unseenScan != nil {
 		return c.unseenScan
 	}
-	u := &unseenFiles{names: make(map[string]bool), linknamed: make(map[string]bool)}
+	u := &unseenFiles{names: make(map[string]bool), nonTestNames: make(map[string]bool), linknamed: make(map[string]bool)}
 	c.unseenScan = u
 
 	dir, inPass, holdsTests, onlyTests := "", make(map[string]bool), false, true
@@ -670,9 +758,13 @@ func (c *collection) unseen(pass *analysis.Pass) *unseenFiles {
 			u.all = true
 			return u
 		}
+		test := strings.HasSuffix(e.Name(), "_test.go")
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
 				u.names[id.Name] = true
+				if !test {
+					u.nonTestNames[id.Name] = true
+				}
 			}
 			return true
 		})

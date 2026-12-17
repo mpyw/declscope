@@ -80,6 +80,7 @@
       "to": "model",
       "mutual": false,
       "declared": 2,
+      "declaredTest": 0,
       "baselined": 0,
       "reported": 1,
       "ignored": 0,

@@ -39,7 +39,7 @@ func collectFiles(pass *analysis.Pass, opts Options) *collection {
 		refs:   make(map[types.Object][]ref),
 		idents: make(map[types.Object][]*ast.Ident),
 
-		unkeyedGuessed: make(map[types.Object]bool),
+		unkeyedGuessed: make(map[types.Object][]ref),
 
 		// Only this file's own half is built here. ignore.go and scopesite.go
 		// fill theirs on first use, the way rename.go already did, so the
@@ -75,7 +75,7 @@ func collectFiles(pass *analysis.Pass, opts Options) *collection {
 		}
 		kept = append(kept, f)
 		fi := &fileInfo{file: f, path: path, binder: directive.NewBinder(pass.Fset, f)}
-		fileDir := directive.ParseFile(f)
+		fileDir := directive.ParseFileIn(f, fi.isTest())
 		fi.ignores = fileDir.Ignores
 		for _, ig := range fileDir.Ignores {
 			c.siteOfIgnore(ig).fileLevel = true
@@ -195,7 +195,7 @@ func (c *collection) addFuncToCollection(pass *analysis.Pass, opts Options, fi *
 	// Parsed before anything is skipped, so that a directive on a function
 	// declscope does not check, the blank one or init, is reported unused
 	// rather than misplaced: it is written where a directive belongs.
-	dir := c.parseCollectedDecl(fi.binder.Func(d)...)
+	dir := c.parseCollectedDecl(fi, fi.binder.Func(d)...)
 	obj, ok := pass.TypesInfo.Defs[d.Name].(*types.Func)
 	if !ok || d.Name.Name == "_" {
 		return
@@ -247,14 +247,14 @@ func (c *collection) addGenDeclToCollection(pass *analysis.Pass, opts Options, f
 	var outer directive.Decl
 	lead := []*ast.CommentGroup{d.Doc}
 	if grouped {
-		outer, lead = c.parseCollectedDecl(slices.Concat(lead, fi.binder.Block(d))...), nil
+		outer, lead = c.parseCollectedDecl(fi, slices.Concat(lead, fi.binder.Block(d))...), nil
 	}
 	// specTarget reads a spec's own directives and returns what every name it
 	// declares shares: the merged directives, and where a scope directive for
 	// them would be inserted. In a block that is above the spec, under its doc
 	// comment; otherwise it is above the declaration.
 	specTarget := func(spec ast.Spec, specDoc *ast.CommentGroup) target {
-		own := c.parseCollectedDecl(slices.Concat(lead, fi.binder.Spec(spec))...)
+		own := c.parseCollectedDecl(fi, slices.Concat(lead, fi.binder.Spec(spec))...)
 		t := target{file: fi, dir: outer.Merge(own), anchor: d.Pos(), doc: d.Doc}
 		c.markScopeSiteShadowed(outer, t.dir)
 		if grouped {
@@ -327,7 +327,7 @@ func (c *collection) addMembersToCollection(pass *analysis.Pass, opts Options, f
 		// Parsed before the name check so that a directive on something
 		// unnamed is accounted for: it reaches no checked declaration and is
 		// reported unused, rather than dropped.
-		dir := c.parseCollectedDecl(m.Doc, m.Comment)
+		dir := c.parseCollectedDecl(fi, m.Doc, m.Comment)
 		// An entry with no name is an embedded field, an embedded interface,
 		// or an element of a type constraint. None declares a name of its own,
 		// so there is nothing here to bound or to rename.
@@ -380,7 +380,10 @@ func (c *collection) addToCollection(opts Options, t *target, container directiv
 // A group already consumed is skipped rather than parsed twice, so a comment
 // that is reachable along two paths (a single-line spec's Comment is also the
 // comment trailing its first line) yields one directive, not two.
-func (c *collection) parseCollectedDecl(groups ...*ast.CommentGroup) directive.Decl {
+//
+// fi is the file the groups are in: in a _test.go file
+// //declscope:shared(test) is malformed.
+func (c *collection) parseCollectedDecl(fi *fileInfo, groups ...*ast.CommentGroup) directive.Decl {
 	fresh := make([]*ast.CommentGroup, 0, len(groups))
 	for _, g := range groups {
 		if g == nil || c.consumed[g] {
@@ -389,7 +392,7 @@ func (c *collection) parseCollectedDecl(groups ...*ast.CommentGroup) directive.D
 		c.consumed[g] = true
 		fresh = append(fresh, g)
 	}
-	d := directive.ParseDecl(fresh...)
+	d := directive.ParseDeclIn(fi.isTest(), fresh...)
 	for _, ig := range d.Ignores {
 		c.siteOfIgnore(ig).siblings = d.Ignores
 	}
@@ -424,7 +427,7 @@ func (c *collection) collectStrayDirectives() {
 			if g.Pos() < fi.file.Package || c.consumed[g] {
 				continue
 			}
-			c.problems = append(c.problems, directive.Stray(g)...)
+			c.problems = append(c.problems, directive.Stray(g, fi.isTest())...)
 		}
 	}
 }
@@ -468,7 +471,7 @@ func (c *collection) collectUnkeyedFields(pass *analysis.Pass, fi *fileInfo, lit
 				// A guess may name a struct the literal does not write, so it
 				// reports no crossing. It still keeps surplus from calling the
 				// field unused.
-				c.unkeyedGuessed[f] = true
+				c.unkeyedGuessed[f] = append(c.unkeyedGuessed[f], ref{node: elt, file: fi})
 			}
 		}
 	}

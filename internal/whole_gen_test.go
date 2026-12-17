@@ -4,10 +4,10 @@
 // that expose fields without naming their type, foreign methods, and uses
 // across files. It also keeps its own account of what it wrote so
 // TestWholeNamespaceCounts can check collect.go's namespace counts
-// independently. The tests run Run and build directly, so this file joins the
-// core with them.
+// independently. It belongs to the tests in whole_test.go, so it joins their
+// namespace.
 //
-//declscope:core
+//declscope:namespace whole
 
 package internal
 
@@ -37,6 +37,7 @@ var (
 	wholeCore   = &wholeNamespace{key: "(core)", core: true}
 	wholeHelper = &wholeNamespace{key: "helper", canPrefix: true}
 	wholeExtra  = &wholeNamespace{key: "zzextra", canPrefix: true}
+	wholeProbe  = &wholeNamespace{key: "probe", canPrefix: true}
 )
 
 type wholeKind int
@@ -59,7 +60,8 @@ type wholeDecl struct {
 	name     string
 	exported bool
 	// slot is the comment line above the declaration: "doc", or the scope
-	// directive "shared" or "private".
+	// directive "shared", "shared(test)" or "private". Only a non-test file
+	// writes "shared(test)", since a test file's would be malformed.
 	slot  string
 	file  *wholeFile
 	owner *wholeDecl // the type of a field or a method
@@ -81,18 +83,23 @@ type wholeFile struct {
 	// named says the namespace comes from //declscope:namespace rather than
 	// the file name.
 	named bool
-	// scope is an optional file-level scope directive ("", "shared", "private").
+	// scope is an optional file-level scope directive ("", "shared",
+	// "shared(test)", "private"); "shared(test)" only in a non-test file.
 	scope   string
 	imports bool
 	decls   []*wholeDecl
 	// tail are uses written as `var _ = ...` at the end of the file.
 	tail []*wholeDecl
+	// conversions are methods a test file reaches through an interface
+	// alone: `var _ interface{ m() int } = owner{}` names the owner but not
+	// the method, so surplus must count where the conversion is written.
+	conversions []*wholeDecl
 }
 
 // declares is the collector's declaresSomething, from the generator's account:
 // an import is a declaration, and a comment is not.
 func (f *wholeFile) declares() bool {
-	return f.imports || len(f.decls) > 0 || len(f.tail) > 0
+	return f.imports || len(f.decls) > 0 || len(f.tail) > 0 || len(f.conversions) > 0
 }
 
 // GoString summarizes the generated file for rapid failure logs.
@@ -203,12 +210,15 @@ func wholeCase(name string, exported bool) string {
 	return name
 }
 
-func (g *wholeGen) slot() string {
+func (g *wholeGen) slot(f *wholeFile) string {
 	if !g.chance(30) {
 		return "doc"
 	}
 	if g.chance(33) {
 		return "private"
+	}
+	if !f.test && g.chance(35) {
+		return "shared(test)"
 	}
 	return "shared"
 }
@@ -229,9 +239,12 @@ func (g *wholeGen) fill(f *wholeFile, max int) {
 		return
 	}
 	if !f.ns.core && g.chance(20) {
-		if g.chance(65) {
+		switch {
+		case !f.test && g.chance(25):
+			f.scope = "shared(test)"
+		case g.chance(65):
 			f.scope = "shared"
-		} else {
+		default:
 			f.scope = "private"
 		}
 	}
@@ -247,7 +260,7 @@ func (g *wholeGen) decl(f *wholeFile) {
 		kinds = append(kinds, wholeTest)
 	}
 	k := rapid.SampledFrom(kinds).Draw(g.t, "declKind")
-	d := &wholeDecl{kind: k, file: f, exported: g.chance(25), slot: g.slot()}
+	d := &wholeDecl{kind: k, file: f, exported: g.chance(25), slot: g.slot(f)}
 	if k == wholeTest {
 		// A test is exported, and a scope directive on it says nothing.
 		w := g.word()
@@ -260,7 +273,7 @@ func (g *wholeGen) decl(f *wholeFile) {
 	}
 	if k == wholeType {
 		for range rapid.IntRange(0, 2).Draw(g.t, "fieldCount") {
-			m := &wholeDecl{kind: wholeField, file: f, owner: d, exported: g.chance(25), slot: g.slot()}
+			m := &wholeDecl{kind: wholeField, file: f, owner: d, exported: g.chance(25), slot: g.slot(f)}
 			m.name = g.name(f.ns, m.exported, true)
 			d.fields = append(d.fields, m)
 		}
@@ -301,7 +314,7 @@ func (g *wholeGen) method(files []*wholeFile) {
 		}
 	}
 	f := rapid.SampledFrom(hosts).Draw(g.t, "methodHost")
-	m := &wholeDecl{kind: wholeMethod, file: f, owner: owner, exported: g.chance(25), slot: g.slot()}
+	m := &wholeDecl{kind: wholeMethod, file: f, owner: owner, exported: g.chance(25), slot: g.slot(f)}
 	m.name = g.name(f.ns, m.exported, false)
 	// A method must not share a name with a field of its type.
 	if slices.ContainsFunc(owner.fields, func(x *wholeDecl) bool { return x.name == m.name }) {
@@ -350,6 +363,12 @@ func wholeGenerate(t *rapid.T) *wholePackage {
 	}
 	if g.chance(30) {
 		g.fill(g.file("helper_test.go", wholeHelper, true), 3)
+	}
+	if g.chance(20) {
+		// A test file whose namespace a directive states.
+		probe := g.file("zz_test.go", wholeProbe, true)
+		probe.named = true
+		g.fill(probe, 2)
 	}
 	if len(g.p.files) == 0 {
 		g.fill(g.file("user.go", wholeUser, false), 4)
@@ -430,6 +449,9 @@ func (g *wholeGen) uses() {
 		}
 		if !f.generated && g.chance(30) {
 			f.tail = pick(f, rapid.IntRange(1, 2).Draw(g.t, "tailUses"), everything)
+		}
+		if f.test && g.chance(40) {
+			f.conversions = pick(f, 1, func(d *wholeDecl) bool { return d.kind == wholeMethod })
 		}
 	}
 }
@@ -537,6 +559,10 @@ func (f *wholeFile) render() string {
 	for _, u := range f.tail {
 		s.add("")
 		s.add("var _ = " + u.expr())
+	}
+	for _, m := range f.conversions {
+		s.add("")
+		s.add(fmt.Sprintf("var _ interface{ %s() int } = %s{}", m.name, m.owner.name))
 	}
 	return s.text()
 }

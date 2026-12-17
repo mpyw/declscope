@@ -19,9 +19,9 @@ graph LR
 <details>
 <summary>Table: 1 crossing</summary>
 
-| crossing    | mutual | declared | baselined | reported | clears | reached | uses |
-| ----------- | ------ | -------- | --------- | -------- | ------ | ------: | ---: |
-| api → store |        | -        | -         | -        | -      |  1 of 2 |    5 |
+| crossing    | mutual | declared | declared(test) | baselined | reported | clears | reached | uses |
+| ----------- | ------ | -------- | -------------- | --------- | -------- | ------ | ------: | ---: |
+| api → store |        | -        | -              | -         | -        | -      |  1 of 2 |    5 |
 
 </details>
 

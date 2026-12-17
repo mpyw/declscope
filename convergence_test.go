@@ -522,6 +522,89 @@ var convergenceCases = []convergenceCase{
 				"func TestAdd(t *testing.T) {\n\tif Add(1) != 1+count {\n\t\tt.Fatal(\"unexpected\")\n\t}\n}\n",
 		},
 	},
+
+	// //declscope:shared(test) (#471): a declaration in a non-test file that
+	// its own namespace and every test file may use.
+	{
+		// A use from a test file of another namespace alone: the boundary fix
+		// writes //declscope:shared(test), and the use from a non-test file
+		// next to it writes //declscope:shared on the other.
+		name: "boundary fix choosing shared(test) for a test-only use",
+		files: map[string]string{
+			"user.go":       "package x\n\nfunc userFixture() int { return 1 }\n\nfunc userLoad() int { return 2 }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return userLoad() }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userFixture() + userLoad() }\n",
+		},
+	},
+	{
+		// A field the type's shared(test) does not admit from a non-test file
+		// gets //declscope:shared of its own; the type's directive stays.
+		name: "member of a shared(test) type used outside the tests",
+		files: map[string]string{
+			"user.go":       "package x\n\n//declscope:shared(test)\ntype card struct {\n\tid   int\n\tnote int\n}\n\nfunc MakeCard() card { return card{} }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return MakeCard().note }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = card{}.id }\n",
+		},
+	},
+	{
+		// Under surplus strict, a file's shared(test) whose declarations are
+		// used only from their own namespace, or from tests, is narrowed per
+		// declaration, and a test-only use of a shared one is reported.
+		name:   "shared and shared(test) wider than their uses, under strict",
+		config: "rules:\n  surplus: strict\n  unused: strict\n",
+		files: map[string]string{
+			"user.go": "//declscope:shared(test)\n\npackage x\n\nfunc userLocal() int { return 1 }\n\nfunc userProbe() int { return 2 }\n\n" +
+				"//declscope:shared\nfunc userHelp() int { return userLocal() }\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userProbe() + userHelp() }\n",
+		},
+	},
+	{
+		// A type that takes shared(test) from its file is used outside the
+		// tests: its fix writes //declscope:shared and narrows its fields in
+		// the same edit, under the default strict surplus. A func under the
+		// same directive whose report is silenced keeps it bound.
+		name: "type under a file's shared(test) used outside the tests",
+		files: map[string]string{
+			"user.go": "//declscope:shared(test)\n\npackage x\n\ntype user struct {\n\tname int\n\ttag  int\n\tid   int\n}\n\n" +
+				"//declscope:ignore boundary\nfunc userHeld() int { return 1 }\n\nfunc userRun() int { return 2 }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return user{}.id + userHeld() + userRun() }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = user{}.tag }\n",
+		},
+	},
+	{
+		// The boundary fix moves userRow off the file's shared(test), which
+		// nothing else needs: surplus reports the directive before the fix,
+		// naming it, and the same report reads without it after.
+		name: "file's shared(test) needed only by a declaration the fix moves",
+		files: map[string]string{
+			"user.go":       "//declscope:shared(test)\n\npackage x\n\nfunc userRow() int { return 1 }\n\nfunc userHelper() int { return 2 }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return userRow() }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userRow() }\n",
+		},
+	},
+	{
+		// A field's boundary fix moves it off its type's redundant
+		// shared(test), and the unused deletion of that directive is offered
+		// in the same run.
+		name:   "field moved off a redundant shared(test) on its type",
+		config: "rules:\n  surplus: off\n",
+		files: map[string]string{
+			"user.go": "//declscope:shared(test)\n\npackage x\n\n//declscope:shared(test)\ntype userCard struct {\n\tid   int\n\tnote int\n}\n\n" +
+				"//declscope:shared // order.go reads its notes\nfunc userMake() userCard { return userCard{} }\n\nfunc userProbe() int { return 1 }\n",
+			"order.go":      "package x\n\nfunc orderNote() int { return userMake().note }\n\nvar _ = orderNote\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userCard{}.id + userProbe() }\n",
+		},
+	},
+	{
+		// An interface conversion in a test file reaches the method without
+		// spelling it: surplus must count it as a use from a test file.
+		name:   "method reached through an interface conversion in a test file, under strict",
+		config: "rules:\n  surplus: strict\n",
+		files: map[string]string{
+			"user.go":       "//declscope:shared(test)\n\npackage x\n\ntype probe struct{}\n\nfunc (probe) value() int { return 1 }\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) {\n\tvar v interface{ value() int } = probe{}\n\t_ = v\n}\n",
+		},
+	},
 }
 
 func TestSuggestedFixesConverge(t *testing.T) {
@@ -575,9 +658,15 @@ type convergenceDiagnostic struct {
 
 type convergenceDiagnostics []convergenceDiagnostic
 
+// has reports whether ds holds want. A surplus report that counted a
+// boundary fix of the run as applied names it, and reads without it once
+// applied, so the two spellings are one report.
 func (ds convergenceDiagnostics) has(want convergenceDiagnostic) bool {
+	const movedClause = ", once //declscope:shared is written on "
+	wantMsg, _, _ := strings.Cut(want.message, movedClause)
 	for _, d := range ds {
-		if d.category == want.category && d.message == want.message {
+		msg, _, _ := strings.Cut(d.message, movedClause)
+		if d.category == want.category && msg == wantMsg {
 			return true
 		}
 	}

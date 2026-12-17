@@ -80,6 +80,7 @@
       "to": "user",
       "mutual": false,
       "declared": 0,
+      "declaredTest": 0,
       "baselined": 0,
       "reported": 5,
       "ignored": 0,

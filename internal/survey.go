@@ -65,20 +65,29 @@ func (c *collection) surveyed(pass *analysis.Pass, opts Options) measure.Package
 // none, the crossing is still real, and why nothing was reported is itself the
 // answer: a directive widened the declaration, the configured default did, or
 // the rule is switched off.
+//
+// A namespace whose every use the scope admits has no part in the finding: a
+// shared(test) declaration is reported for its uses outside test files, and
+// a namespace reaching it only from its tests is declared, not reported.
 func edgesForSurvey(c *collection, t *target, crossed measure.FindingState) []measure.Edge {
 	uses := map[string]int{}
+	violating := map[string]bool{}
 	for _, r := range c.crossings(t) {
-		uses[r.file.spelledNamespace()]++
+		from := r.file.spelledNamespace()
+		uses[from]++
+		if !t.scope.Admits(useOf(t, r)) {
+			violating[from] = true
+		}
 	}
 	if len(uses) == 0 {
 		return nil
 	}
-	state := edgeStateForSurvey(crossed)
-	if crossed == "" {
-		state = stateOfUnreportedSurveyedEdge(t)
-	}
 	out := make([]measure.Edge, 0, len(uses))
 	for from, n := range uses {
+		state := stateOfUnreportedSurveyedEdge(t, violating[from])
+		if crossed != "" && violating[from] {
+			state = edgeStateForSurvey(crossed)
+		}
 		out = append(out, measure.Edge{
 			From:        from,
 			To:          t.file.spelledNamespace(),
@@ -104,17 +113,25 @@ func edgesForSurvey(c *collection, t *target, crossed measure.FindingState) []me
 // //declscope:shared can decide for an unexported name and decide nothing
 // for the exported one beside it, and target.decided is that per-declaration
 // answer, taken where the scope was resolved.
-func stateOfUnreportedSurveyedEdge(t *target) measure.EdgeState {
-	switch {
-	case t.scope == scope.Private:
-		// Private, crossed, and nothing reported: the rule was not asked.
-		// Nothing about this crossing has been decided.
+//
+// violating says the scope does not admit the uses: with nothing reported,
+// the rule was not asked. A shared(test) declaration's uses from test files
+// are declared for the tests, a decision recorded like a shared one's and
+// counted apart from it.
+func stateOfUnreportedSurveyedEdge(t *target, violating bool) measure.EdgeState {
+	// Crossed where the scope does not admit it, and nothing reported: the
+	// rule was not asked. Nothing about this crossing has been decided. A
+	// private declaration admits no crossing, so it is always here.
+	if violating {
 		return measure.EdgeUnchecked
-	case t.decided && t.boundBy.Scope == scope.Shared:
-		return measure.EdgeDeclared
-	default:
-		return measure.EdgeOpen
 	}
+	if t.scope == scope.SharedTest {
+		return measure.EdgeDeclaredTest
+	}
+	if t.decided && t.boundBy.Scope == scope.Shared {
+		return measure.EdgeDeclared
+	}
+	return measure.EdgeOpen
 }
 
 // nameFindingForSurvey records one naming finding against the declaration it
@@ -300,7 +317,7 @@ func (c *collection) surveyedProblems(pass *analysis.Pass, opts Options) map[rul
 		}
 	}
 
-	c.reportUnusedScopeSites(pass, opts, nil)
+	c.reportUnusedScopeSites(pass, opts, nil, nil)
 	tally(true, c.problems)
 	c.problems = c.problemsLeftByIgnores(pass)
 

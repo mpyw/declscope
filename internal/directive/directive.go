@@ -6,7 +6,13 @@
 // the name:
 //
 //	//declscope:shared
+//	//declscope:shared(test)
 //	//declscope:private
+//
+// //declscope:shared(test) opens a declaration to every _test.go file of the
+// package and to nothing else outside its namespace. It is spelled exactly so,
+// and only a non-test file may write it: a non-test file cannot use what a
+// test file declares, so in a test file it could only mean shared.
 //
 // Declaration level, suppressing diagnostics for the declaration. With no
 // argument it silences every rule; with one it silences only the rules named,
@@ -149,6 +155,10 @@ type Decl struct {
 
 	Problems []Problem
 
+	// test says the directives are a _test.go file's, where
+	// //declscope:shared(test) is malformed.
+	test bool
+
 	// Beneath is the scope directive Merge replaced: a block's, when the spec
 	// states its own. Resolution never reads it, since the spec's wins. It is
 	// kept for the one question that does: what the spec would take if its
@@ -191,7 +201,13 @@ func (d Decl) Merge(inner Decl) Decl {
 // groups. Nil groups are skipped, so doc and trailing comments can be passed
 // together.
 func ParseDecl(groups ...*ast.CommentGroup) Decl {
-	var d Decl
+	return ParseDeclIn(false, groups...)
+}
+
+// ParseDeclIn is ParseDecl for a declaration of a _test.go file when test is
+// set, where //declscope:shared(test) is malformed.
+func ParseDeclIn(test bool, groups ...*ast.CommentGroup) Decl {
+	d := Decl{test: test}
 	for _, g := range groups {
 		if g == nil {
 			continue
@@ -231,6 +247,10 @@ func (d *Decl) consume(pos token.Pos, keyword, arg string) {
 		d.problem(pos, "declscope:core must appear before the package clause")
 
 	default:
+		if msg, malformed := malformedScope(keyword, arg); malformed {
+			d.problem(pos, msg)
+			return
+		}
 		s, ok := scope.Parse(keyword)
 		if !ok {
 			d.problem(pos, fmt.Sprintf("unknown directive declscope:%s", keyword))
@@ -238,6 +258,10 @@ func (d *Decl) consume(pos token.Pos, keyword, arg string) {
 		}
 		if arg != "" {
 			d.problem(pos, fmt.Sprintf("%s takes no argument", s.Directive()))
+			return
+		}
+		if d.test && s == scope.SharedTest {
+			d.problem(pos, sharedTestInTestMessage)
 			return
 		}
 		switch {
@@ -266,7 +290,10 @@ func (d *Decl) problem(pos token.Pos, msg string) {
 // Each directive is read on its own as a declaration would read it, so a
 // directive that is wrong wherever it is written gets the report it gets on a
 // declaration. Only one a declaration would accept is reported as misplaced.
-func Stray(g *ast.CommentGroup) []Problem {
+//
+// test says the group is in a _test.go file, where //declscope:shared(test) is
+// malformed wherever it is written.
+func Stray(g *ast.CommentGroup, test bool) []Problem {
 	var out []Problem
 	for _, c := range g.List {
 		keyword, arg, malformed, ok := split(c.Text)
@@ -277,7 +304,7 @@ func Stray(g *ast.CommentGroup) []Problem {
 			out = append(out, Problem{Pos: c.Pos(), Msg: malformedMessage, Rule: rule.Directive})
 			continue
 		}
-		var d Decl
+		d := Decl{test: test}
 		d.consume(c.Pos(), keyword, arg)
 		if len(d.Problems) > 0 {
 			out = append(out, d.Problems...)
@@ -315,6 +342,12 @@ type File struct {
 
 // ParseFile collects the directives written before the package clause.
 func ParseFile(file *ast.File) File {
+	return ParseFileIn(file, false)
+}
+
+// ParseFileIn is ParseFile for a _test.go file when test is set, where a
+// file-level //declscope:shared(test) is malformed.
+func ParseFileIn(file *ast.File, test bool) File {
 	var f File
 	for _, g := range file.Comments {
 		// Directives after the package clause belong to declarations.
@@ -328,6 +361,14 @@ func ParseFile(file *ast.File) File {
 			}
 			if malformed {
 				f.problem(c.Pos(), malformedMessage)
+				continue
+			}
+			if msg, malformed := malformedScope(keyword, arg); malformed {
+				f.problem(c.Pos(), msg)
+				continue
+			}
+			if test && keyword == scope.SharedTest.String() {
+				f.problem(c.Pos(), sharedTestInTestMessage)
 				continue
 			}
 			// scope.Parse is asked first, so that the keywords naming a
@@ -497,6 +538,33 @@ func split(text string) (keyword, arg string, malformed, ok bool) {
 // malformedMessage is the report on a comment addressed to declscope that is
 // no directive.
 const malformedMessage = "malformed declscope directive: write it as //declscope:name"
+
+// sharedTestInTestMessage is the report on //declscope:shared(test) in a
+// _test.go file. Only a test file can use a test file's declaration, so there
+// it could only mean shared, and reading it as shared would let one spelling
+// mean two things.
+const sharedTestInTestMessage = "malformed //declscope:shared(test) in a test file: it opens a non-test file's declaration to the tests, " +
+	"and a non-test file cannot use a test file's; write //declscope:shared"
+
+// malformedScope reports whether keyword and arg spell a scope directive with
+// a parenthesis in any way but //declscope:shared(test): with a space, another
+// argument, or on another scope. One spelling keeps baselines, greps and fixes
+// unambiguous, so every other is refused with the one that is accepted.
+func malformedScope(keyword, arg string) (string, bool) {
+	if keyword == scope.SharedTest.String() && arg == "" {
+		return "", false
+	}
+	written := keyword
+	if arg != "" {
+		written += " " + arg
+	}
+	_, isScope := scope.Parse(keyword)
+	if !strings.Contains(keyword, "(") && (!isScope || !strings.HasPrefix(arg, "(")) {
+		return "", false
+	}
+	return fmt.Sprintf("malformed scope directive //declscope:%s: the only scope with a parenthesis is %s, written without spaces",
+		written, scope.SharedTest.Directive()), true
+}
 
 // Linknamed returns every local name that a //go:linkname or cgo //export
 // directive in files binds. Either directive names a declaration as text, from

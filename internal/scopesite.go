@@ -257,10 +257,11 @@ func (s *scopeSite) redundant() bool { return s.reached && !s.needed }
 // Under rules.unused: strict it also reports a directive that is redundant
 // today (judgeAtScopeSite), and offers to delete it. Under off it reports
 // nothing, and so offers nothing. widened names the types a boundary fix in
-// this run widens; nil when no fix is made.
+// this run widens, and restated the declarations a boundary fix in this run
+// gives a directive of their own; both nil when no fix is made.
 //
 //declscope:shared // report.go drains it after every finding has been seen
-func (c *collection) reportUnusedScopeSites(pass *analysis.Pass, opts Options, widened map[types.Object]bool) {
+func (c *collection) reportUnusedScopeSites(pass *analysis.Pass, opts Options, widened map[types.Object]scope.Scope, restated map[*target]bool) {
 	if !opts.Unused.Reports() {
 		return
 	}
@@ -288,7 +289,7 @@ func (c *collection) reportUnusedScopeSites(pass *analysis.Pass, opts Options, w
 		for _, s := range sites {
 			reported[s] = true
 		}
-		removals = &scopesiteRemovals{c: c, pass: pass, opts: opts, widened: widened, unused: unused, reported: reported}
+		removals = &scopesiteRemovals{c: c, pass: pass, opts: opts, widened: widened, restated: restated, unused: unused, reported: reported}
 	}
 	for _, s := range sites {
 		redundant := strict && s.redundant()
@@ -360,30 +361,31 @@ func messageOfScopeSite(s *scopeSite, redundant bool) string {
 	}
 }
 
-// rewordedAtScopeSite reports whether narrowing the declarations in narrowed
-// would change the unused report on d, a directive that binds nothing and so
-// is reported whenever the rule is on, or on a redundant outer
-// //declscope:shared directive in d's chain.
+// rewordedAtScopeSite reports whether giving each declaration in moved the
+// scope moved names, by a directive written on it, would change the unused
+// report on d, a directive that binds nothing and so is reported whenever the
+// rule is on, or on a redundant outer directive in d's chain.
 //
-// A narrowed declaration that took d's scope states //declscope:private
-// instead: it leaves the names on the report and joins what overrides d. What
-// d decides does not move, since each narrowed declaration is judged against
-// the same levels beyond it, so the report is only reworded, never dropped.
+// A moved declaration that took d's scope states another one instead: it
+// leaves the names on the report and joins what overrides d. What d decides
+// does not move, since each moved declaration is judged against the same
+// levels beyond it, so the report is only reworded, never dropped.
 //
-//declscope:shared // surplus.go withholds a narrowing that would reword it
-func (c *collection) rewordedAtScopeSite(opts Options, d directive.Decl, narrowed map[*target]bool) bool {
+//declscope:shared // surplus.go and finding.go withhold a fix that would reword it
+func (c *collection) rewordedAtScopeSite(opts Options, d directive.Decl, moved map[*target]scope.Scope) bool {
 	if !opts.Unused.Reports() {
 		return false
 	}
 	s := c.scopeSite(d)
 	after := *s
 	after.decls, after.taken = nil, false
-	anyNarrowed := false
+	var stated []scope.Scope
 	for _, t := range c.targets {
+		to, isMoved := moved[t]
 		switch {
 		case t.boundBy.ScopePos != d.ScopePos:
-		case narrowed[t]:
-			anyNarrowed = true
+		case isMoved:
+			stated = append(stated, to)
 			after.shadowed, after.overridden = true, true
 		default:
 			after.taken = true
@@ -396,18 +398,18 @@ func (c *collection) rewordedAtScopeSite(opts Options, d directive.Decl, narrowe
 	if messageOfScopeSite(s, redundant) != messageOfScopeSite(&after, redundant) {
 		return true
 	}
-	if !anyNarrowed || !opts.Unused.ReportsRedundant() || s.dir.Scope != scope.Shared {
+	if len(stated) == 0 || !opts.Unused.ReportsRedundant() {
 		return false
 	}
-	// Under unused: strict, narrowing a declaration beneath s introduces
-	// //declscope:private, flipping overridden on any enclosing //declscope:shared
-	// directive. Its unused wording would then change, unless the run deletes it.
-	// Every such directive is treated as surviving. Here the outermost one
-	// always has a private level beyond it, so it is needed and stays.
+	// Under unused: strict, a directive written on a declaration beneath s
+	// flips overridden on any enclosing directive naming another scope. Its
+	// unused wording would then change, unless the run deletes it. Every such
+	// directive is treated as surviving: a redundant one restates a level
+	// beyond it, so the outermost one is needed and stays.
 	for _, chain := range s.outerChains {
 		for _, pos := range chain {
 			outer := c.scopes[pos]
-			if outer.dir.Scope != scope.Shared {
+			if !slices.ContainsFunc(stated, func(to scope.Scope) bool { return to != outer.dir.Scope }) {
 				continue
 			}
 			ignored := slices.ContainsFunc(outer.dir.Ignores, func(ig directive.Ignore) bool { return ig.Covers(rule.Unused) })
@@ -490,7 +492,8 @@ type scopesiteRemovals struct {
 	c        *collection
 	pass     *analysis.Pass
 	opts     Options
-	widened  map[types.Object]bool
+	widened  map[types.Object]scope.Scope
+	restated map[*target]bool
 	unused   func(*scopeSite) bool
 	reported map[*scopeSite]bool
 	takers   map[token.Pos][]*target
@@ -545,12 +548,19 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 	if r.c.unseen(r.pass).all {
 		return false
 	}
-	surplusReads := s.dir.Scope == scope.Shared && r.opts.Surplus.Reports()
+	// surplus judges every directive that shares a declaration beyond its
+	// namespace, shared(test) as well as shared.
+	surplusReads := s.dir.Scope != scope.Private && r.opts.Surplus.Reports()
 	for _, t := range r.takers[s.dir.ScopePos] {
-		if r.opts.Boundary.Reports() && t.scope == scope.Private && r.crosses(t) {
+		// A taker the boundary fix restates leaves the directive in the same
+		// run, whether or not the directive is deleted.
+		if r.restated[t] {
+			continue
+		}
+		if r.opts.Boundary.Reports() && r.violates(t) {
 			return false
 		}
-		if t.contained && r.widened[t.ownerObj] && s.dir.Scope == scope.Private {
+		if to, ok := r.widened[t.ownerObj]; ok && t.contained && to != s.dir.Scope {
 			return false
 		}
 		if surplusReads && r.c.ignoreWouldSilence(t, rule.Surplus) {
@@ -567,7 +577,17 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 				continue
 			}
 			// outer survives this run, so deleting s would hand the taker to it.
-			if surplusReads && outer.dir.Scope == scope.Shared {
+			if surplusReads && outer.dir.Scope != scope.Private {
+				return false
+			}
+			// A boundary fix on a declaration that takes its scope from an
+			// outer shared(test) is withheld while outer would bind nothing
+			// after it; a taker handed over would offer it in the next run.
+			// Only shared(test) has such a fix: under an outer private, the
+			// boundary report carries none, and nothing waits on outer.
+			if outer.dir.Scope == scope.SharedTest && slices.ContainsFunc(r.takers[outer.dir.ScopePos], func(o *target) bool {
+				return !r.restated[o] && r.opts.Boundary.Reports() && r.violates(o)
+			}) {
 				return false
 			}
 			if r.unused(outer) && (r.reported[outer] || !outer.redundant()) {
@@ -579,15 +599,16 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 	return true
 }
 
-// crosses reports whether another namespace spells t, the test the boundary
-// rule reports on. A file the build excludes may spell it from anywhere, and
-// is read for its names alone, so a name it writes counts as a crossing
-// (mayCrossUnseen).
-func (r *scopesiteRemovals) crosses(t *target) bool {
-	if r.c.mayCrossUnseen(r.pass, t) {
+// violates reports whether another namespace uses t where its scope does not
+// admit the use, the test the boundary rule reports on. A file the build
+// excludes may spell it from anywhere, and is read for its names alone, so a
+// name it writes counts as such a use unless the scope admits every use that
+// file could make (mayViolateUnseen).
+func (r *scopesiteRemovals) violates(t *target) bool {
+	if r.c.mayViolateUnseen(r.pass, t) {
 		return true
 	}
-	return len(r.c.crossings(t)) > 0
+	return len(r.c.violations(t)) > 0
 }
 
 // scopesiteRemoval deletes the directive comment at pos: its whole line when it

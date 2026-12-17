@@ -53,3 +53,16 @@ func TestCrossingsAreHeaviestFirst(t *testing.T) {
 		}
 	}
 }
+
+// TestCrossingsCountDeclaredTestApart checks that a crossing a shared(test)
+// admits for a test is counted in its own column, not as declared.
+func TestCrossingsCountDeclaredTestApart(t *testing.T) {
+	pkg := Package{Edges: []Edge{
+		{From: "order", To: "user", Declaration: "userLoad", Kind: "func", Uses: 1, State: EdgeDeclared},
+		{From: "order", To: "user", Declaration: "userFixture", Kind: "func", Uses: 2, State: EdgeDeclaredTest},
+	}}
+	got := pkg.crossings()
+	if len(got) != 1 || got[0].Declared != 1 || got[0].DeclaredTest != 1 || got[0].Reached != 2 {
+		t.Errorf("crossings = %+v, want one row with one declared and one declared(test)", got)
+	}
+}

@@ -425,8 +425,10 @@ func keysOf(section any) []string {
 // Apply layers the file's settings onto opts.
 func (f *File) Apply(opts *internal.Options) error {
 	if f.Defaults.Unexported != "" {
+		// shared(test) is never a default: it records that tests, and only
+		// tests, look into one declaration (#471).
 		s, ok := scope.Parse(f.Defaults.Unexported)
-		if !ok {
+		if !ok || s == scope.SharedTest {
 			return fmt.Errorf("defaults.unexported: unknown scope %q (want shared or private)", f.Defaults.Unexported)
 		}
 		opts.Unexported = s
