@@ -24,7 +24,7 @@ Don't change a ported definition to make a proof easier. Prove a lemma about it 
 
 Every model abstracts away details of Go. State those boundaries explicitly in the file's module docstring, and cover the gaps with Go regression tests:
 
-- `ShrinkSettle.lean`: models per-block `const` sets (`ConstSet { id, typ }`), graph reachability (`Reachable`), and arbitrary removal-order settling (`ValidSteps`), matching Go's two-phase `run.settle`; does not model ignore/baseline suppression.
+- `ShrinkSettle.lean`: models per-block `const` sets (`ConstSet { id, typ }`), graph reachability (`Reachable`), and arbitrary removal-order settling (`ValidSteps`); that Go's two-pass `run.settle` is such a schedule is checked by the differential test, not proved; does not model ignore/baseline suppression.
 - `ShrinkClaim.lean`: models greedy sequential claiming over arbitrary symmetric (non-transitive) clashes, covering both package-scope names and member/embedded-type holder-set intersections; `second_run_agrees` is conditional on every loser's name being taken by a standing fix (released losers that lose again fall outside the hypothesis).
 
 ## Pair a rejected rule with its counterexample

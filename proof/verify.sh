@@ -14,7 +14,9 @@ source ./code_of.sh
 
 # Sanity-check code_of on literals and nested comments so scanner regressions
 # fail loudly rather than silently dropping theorems or banned constructs.
-scanner_sample=$(cat <<'EOF'
+# A heredoc inside $(...) does not parse in bash 3.2, macOS's /bin/bash, when it
+# holds an unmatched quote, so read it into the variable instead.
+IFS= read -r -d '' scanner_sample <<'EOF' || true
 def q : Char := '"'
 def r : String := r#"not " a comment -- /- "#
 def e : String := "escaped \" quote"
@@ -22,7 +24,6 @@ def e : String := "escaped \" quote"
 theorem visible_after_literals : True := trivial
 def z : Char := '"'
 EOF
-)
 scanner_out=$(code_of <<<"$scanner_sample")
 if ! grep -qx 'theorem visible_after_literals : True := trivial' <<<"$scanner_out" || grep -q 'hidden_in_comment' <<<"$scanner_out"; then
     echo "verify.sh: code_of self-check failed" >&2

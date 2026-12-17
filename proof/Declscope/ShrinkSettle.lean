@@ -27,7 +27,7 @@ declarations, and `takenOut` is one:
 | Claim | Theorem |
 | --- | --- |
 | Settling ends | `settle_closed`: after as many rounds as declarations, nothing left is taken out |
-| The result does not hang on the order fixes are taken out in | `settle_greatest` and `valid_steps_eq_settle`: any removal schedule that drops only taken-out fixes and stops closed reaches the exact same fixed point, Go's two-pass order included |
+| The result does not hang on the order fixes are taken out in | `settle_greatest` and `valid_steps_eq_settle`: any removal schedule that drops only taken-out fixes and stops closed reaches the exact same fixed point |
 | Tight | `settle_tight`: each fix taken out has a reason in the result |
 | One run of `-fix` settles the package | `second_run_fixes_nothing` |
 | Reachability matches the package graph | `reach_iff_reachable`: `reach` is sound and complete with respect to inductive paths `Reachable` |
@@ -38,6 +38,14 @@ declarations, and `takenOut` is one:
 this model.
 
 Out of scope:
+- Go's `run.settle` takes fixes out in two passes per round (types, then const sets) and also
+  records which types are used. No definition here shows that this schedule is a `ValidSteps`
+  schedule. `TestShrinkJudgeAgreesWithLean` checks that it reaches the same result.
+- `strict_steps_bound` bounds a schedule that removes a fix at every step. It does not bound the
+  number of rounds of Go's loop. A round can mark a withheld type used without removing a fix.
+  Go's loop ends because `used` and `Withheld` only grow.
+- Blocks are told apart by `id` alone. Go's `*constSet` pointer gives each block one type, so
+  two `ConstSet`s with one `id` and different `typ` do not occur. The model does not enforce it.
 - Ignore and baseline suppression in `internal/shrink/shrink.go` are outside this model.
 -/
 
@@ -272,7 +280,8 @@ theorem valid_steps_eq_settle (hT : Antitone T) (J G : Fix) (hJ : Within n J)
     | true => rw [h2 c hs] at hg; exact absurd hg (by simp)
 
 /-- A strict-progress removal schedule of length `k`: every step removes only fixes marked by `T`
-and removes at least one fix within `n` (matching Go's `for changed := true; changed;` loop). -/
+and removes at least one fix within `n`. Go's `for changed := true; changed;` loop is not one: a
+round can change only which types are used. -/
 inductive StrictSteps (n : Nat) (T : Fix → Fix) : Nat → Fix → Fix → Prop where
   | refl (F : Fix) : StrictSteps n T 0 F F
   | step {k : Nat} {F F' G : Fix} (hsub : F'.sub F)
@@ -450,7 +459,8 @@ inductive Kind where
   deriving DecidableEq, Repr
 
 /-- A const block membership: `id` identifies the `const (...)` block (Go's `*constSet` pointer),
-and `typ` is the place of the block's type (`constSet.typ`). Multiple blocks may share one type. -/
+and `typ` is the place of the block's type (`constSet.typ`). Multiple blocks may share one type.
+One `id` must always come with one `typ`, which the model assumes and does not check. -/
 structure ConstSet where
   id : Nat
   typ : Nat
