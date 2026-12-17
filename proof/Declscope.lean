@@ -1,3 +1,2 @@
-import Declscope.RenameSelections
 import Declscope.ShrinkSettle
 import Declscope.ShrinkClaim

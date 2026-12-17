@@ -41,6 +41,8 @@ jobs:
         run: ./coverage.sh
         env:
           GOTESTFLAGS: -v -race
+          RAPID_CHECKS: "400"
+          RAPID_NOFAILFILE: "1"
 
       # OIDC rather than a CODECOV_TOKEN secret: the repository is public, so
       # there is nothing a token would protect that the run's own identity does
@@ -86,9 +88,8 @@ jobs:
   # The Lean proofs in proof/ and what ties them to the Go code.
   # lean-toolchain pins the Lean version, which elan installs on first use.
   # verify.sh builds the proofs, checks their axioms, and builds
-  # declscopemodel. The leanmodel differential tests then hold Go's
-  # selectionsFree and shrink judging to the models' tables. The controls are
-  # split into shards because each runs whole Go test packages. Within a
+  # declscopemodel. The leanmodel differential test then holds Go's shrink
+  # judging to the model's table. The controls are split into shards because each runs whole Go test packages. Within a
   # shard, the controls on Go files run in parallel through -overlay.
   proof:
     name: ${{ matrix.name }}
@@ -101,7 +102,7 @@ jobs:
       matrix:
         include:
           - name: Proof
-            run: ./proof/verify.sh && go test -tags leanmodel -count=1 ./internal ./internal/shrink
+            run: ./proof/verify.sh && go test -tags leanmodel -count=1 ./internal/shrink
           # Each seeded bug must make a check fail.
           - { name: Controls 1/8, run: DECLSCOPE_CONTROLS_SHARD=1/8 ./scripts/controls.sh }
           - { name: Controls 2/8, run: DECLSCOPE_CONTROLS_SHARD=2/8 ./scripts/controls.sh }

@@ -27,20 +27,17 @@ declarations, and `takenOut` is one:
 | Claim | Theorem |
 | --- | --- |
 | Settling ends | `settle_closed`: after as many rounds as declarations, nothing left is taken out |
-| The result does not hang on the order fixes are taken out in | `settle_greatest`: it holds every set no fix of which is taken out. Go takes them out in its own order, a type pass and then a set pass, until nothing changes |
+| The result does not hang on the order fixes are taken out in | `settle_greatest` and `valid_steps_eq_settle`: any removal schedule that drops only taken-out fixes and stops closed reaches the exact same fixed point, Go's two-pass order included |
 | Tight | `settle_tight`: each fix taken out has a reason in the result |
 | One run of `-fix` settles the package | `second_run_fixes_nothing` |
-| A const set is fixed or kept whole | `sets_stay_whole` |
+| Reachability matches the package graph | `reach_iff_reachable`: `reach` is sound and complete with respect to inductive paths `Reachable` |
+| No kept carrier hands out a fixed type | `nothing_hands_out_a_fixed_type`: no path from any kept root reaches a fixed type |
+| A const block is fixed or kept whole, independently per block | `sets_stay_whole`, `merged_sets_rule_rejected` |
 
 `TestShrinkJudgeAgreesWithLean` holds the Go code to `ShrinkClaim.judge`, which settles with
 this model.
 
 Out of scope:
-- Const sets are identified by their type's index (at most one const set per type); Go creates a
-  separate `*constSet` per `const` block (`internal/shrink/candidate.go`).
-- Go's `run.judge` takes fixes out in two passes (types, then const sets), whereas `settle`
-  removes all taken-out fixes per round; `settle_greatest` guarantees the fixed point does not
-  depend on removal order provided each step drops only taken-out fixes and terminates closed.
 - Ignore and baseline suppression in `internal/shrink/shrink.go` are outside this model.
 -/
 
@@ -230,6 +227,85 @@ theorem settle_greatest (hT : Antitone T) (J G : Fix) (hGJ : G.sub J) (hG : Clos
     · rfl
     · exact absurd (hT G F hF c ht) (by simp [hG c hc])
 
+/-- A sequence of removal steps from `F` to `G` where every step removes only fixes that `T`
+marks as taken out (in any order or batching, such as Go's type pass followed by const-set pass). -/
+inductive ValidSteps (T : Fix → Fix) : Fix → Fix → Prop where
+  | refl (F : Fix) : ValidSteps T F F
+  | step {F F' G : Fix} (hsub : F'.sub F)
+      (honly : ∀ c, F c = true → F' c = false → T F c = true)
+      (hrest : ValidSteps T F' G) : ValidSteps T F G
+
+private theorem valid_steps_sub {F G : Fix} (h : ValidSteps T F G) : G.sub F := by
+  induction h with
+  | refl => exact fun _ hc => hc
+  | step hsub _ _ ih => exact fun c hc => hsub c (ih c hc)
+
+private theorem valid_steps_preserves_closed (hT : Antitone T) {F G H : Fix}
+    (hsteps : ValidSteps T F G) (hH : Closed T H) (hHF : H.sub F) : H.sub G := by
+  induction hsteps with
+  | refl => exact hHF
+  | @step F F' G hsub honly _ ih =>
+    apply ih
+    intro c hc
+    cases hf' : F' c with
+    | true => rfl
+    | false =>
+      have htF : T F c = true := honly c (hHF c hc) hf'
+      have htH : T H c = true := hT H F hHF c htF
+      rw [hH c hc] at htH
+      exact absurd htH (by simp)
+
+/-- Order independence: any finite valid removal schedule starting from `J` that reaches a closed
+set `G` lands on the exact same fixed point as synchronous `settle n T J`. -/
+theorem valid_steps_eq_settle (hT : Antitone T) (J G : Fix) (hJ : Within n J)
+    (hsteps : ValidSteps T J G) (hG : Closed T G) :
+    ∀ c, G c = settle n T J c := by
+  have h1 : G.sub (settle n T J) := settle_greatest hT J G (valid_steps_sub hsteps) hG
+  have h2 : (settle n T J).sub G :=
+    valid_steps_preserves_closed hT hsteps (settle_closed J hJ) (rounds_sub n J)
+  intro c
+  cases hg : G c with
+  | true => exact (h1 c hg).symm
+  | false =>
+    cases hs : settle n T J c with
+    | false => rfl
+    | true => rw [h2 c hs] at hg; exact absurd hg (by simp)
+
+/-- A strict-progress removal schedule of length `k`: every step removes only fixes marked by `T`
+and removes at least one fix within `n` (matching Go's `for changed := true; changed;` loop). -/
+inductive StrictSteps (n : Nat) (T : Fix → Fix) : Nat → Fix → Fix → Prop where
+  | refl (F : Fix) : StrictSteps n T 0 F F
+  | step {k : Nat} {F F' G : Fix} (hsub : F'.sub F)
+      (honly : ∀ c, F c = true → F' c = false → T F c = true)
+      (hprog : ∃ c, c < n ∧ F c = true ∧ F' c = false)
+      (hrest : StrictSteps n T k F' G) : StrictSteps n T (k + 1) F G
+
+private theorem strict_steps_to_valid {n k : Nat} {T : Fix → Fix} {F G : Fix}
+    (h : StrictSteps n T k F G) : ValidSteps T F G := by
+  induction h with
+  | refl F => exact ValidSteps.refl F
+  | step hsub honly _ _ ih => exact ValidSteps.step hsub honly ih
+
+/-- Strict-progress termination: any strict removal schedule starting from `F` takes at most
+`count n F` steps (at most `n`). Combined with `valid_steps_eq_settle`, every strict schedule
+terminates and, once closed, agrees with synchronous `settle n T J`. -/
+theorem strict_steps_bound {n k : Nat} {T : Fix → Fix} {F G : Fix}
+    (h : StrictSteps n T k F G) : k + count n G ≤ count n F := by
+  induction h with
+  | refl F => omega
+  | @step k F F' G hsub _ hprog _ ih =>
+    obtain ⟨c, hcn, hfc, hf'c⟩ := hprog
+    have hlt : count n F' < count n F := count_lt_of_sub hsub hcn hfc hf'c
+    omega
+
+/-- Any strict removal schedule starting from `J` that reaches a closed set `G` takes at most
+`count n J` steps and equals `settle n T J`. -/
+theorem strict_steps_eq_settle (hT : Antitone T) (J G : Fix) (hJ : Within n J) {k : Nat}
+    (hsteps : StrictSteps n T k J G) (hG : Closed T G) :
+    k ≤ count n J ∧ ∀ c, G c = settle n T J c :=
+  ⟨by have := strict_steps_bound hsteps; omega,
+   valid_steps_eq_settle hT J G hJ (strict_steps_to_valid hsteps) hG⟩
+
 /-- Tight: each fix of `J` that settling takes out is taken out of the result. -/
 theorem settle_tight (hT : Antitone T) (J : Fix) (c : Nat) (hc : J c = true)
     (hs : settle n T J c = false) : T (settle n T J) c = true := by
@@ -373,14 +449,21 @@ inductive Kind where
   | func | type | method | value
   deriving DecidableEq, Repr
 
+/-- A const block membership: `id` identifies the `const (...)` block (Go's `*constSet` pointer),
+and `typ` is the place of the block's type (`constSet.typ`). Multiple blocks may share one type. -/
+structure ConstSet where
+  id : Nat
+  typ : Nat
+  deriving DecidableEq, Repr
+
 /-- A declaration. `edges` is what it hands out, by place: the types a func, method or value
 names, and the methods of a type. `outside` marks one another package uses. `set` is, for a
-value of a const set, the place of the set's type. -/
+value of a const block, the block's identity and its type's place. -/
 structure Decl where
   kind : Kind
   outside : Bool
   edges : List Nat
-  set : Option Nat
+  set : Option ConstSet
   deriving DecidableEq, Repr
 
 abbrev Pkg := List Decl
@@ -388,6 +471,19 @@ abbrev Pkg := List Decl
 def Pkg.kind (P : Pkg) (i : Nat) : Option Kind := P[i]?.map (·.kind)
 
 def Pkg.isType (P : Pkg) (i : Nat) : Bool := P.kind i == some .type
+
+/-- Direct edge from `a` to `b` in package `P`, both within `P.length`. -/
+def Pkg.edge (P : Pkg) (a b : Nat) : Prop :=
+  a < P.length ∧ b < P.length ∧ (P[a]?.map (·.edges.contains b)).getD false = true
+
+/-- Graph reachability in `P` from roots `R` that keep their names (`!U`), walking into every
+type met and through every non-type declaration only while it keeps its name (`!U`). -/
+inductive Reachable (P : Pkg) (U R : Fix) : Nat → Prop where
+  | root {a : Nat} (ha : a < P.length) (hr : R a = true) (hu : U a = false) :
+      Reachable P U R a
+  | step {a b : Nat} (h : Reachable P U R a) (he : P.edge a b)
+      (hkeep : P.isType b = true ∨ U b = false) :
+      Reachable P U R b
 
 /-- An exported declaration at package scope, or a member another package uses: what
 `carrierRoots` lists. -/
@@ -410,22 +506,129 @@ def walkL (P : Pkg) (U R : Fix) : Nat → List Bool
 /-- What the roots `R` that keep their names reach. -/
 def reach (P : Pkg) (U R : Fix) : Fix := getAt (walkL P U R (P.length + 1))
 
+private theorem walkL_within (P : Pkg) (U R : Fix) (k : Nat) :
+    Within P.length (getAt (walkL P U R k)) := by
+  cases k with
+  | zero => intro i hi; simp [walkL, getAt] at hi
+  | succ k => exact getAt_within _ (by simp [walkL, tab])
+
+private theorem walkL_mono_step (P : Pkg) (U R : Fix) (k : Nat) :
+    Fix.sub (getAt (walkL P U R k)) (getAt (walkL P U R (k + 1))) := by
+  intro b hb
+  have hlt : b < P.length := walkL_within P U R k b hb
+  simp only [walkL, getAt_tab, hlt, decide_true, Bool.true_and]
+  simp [walk, hb]
+
+private theorem walkL_sound (P : Pkg) (U R : Fix) :
+    ∀ k b, getAt (walkL P U R k) b = true → Reachable P U R b
+  | 0, _, h => by simp [walkL, getAt] at h
+  | k + 1, b, h => by
+    simp only [walkL, getAt_tab, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hb, hw⟩ := h
+    simp only [walk, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.mem_range,
+      Bool.not_eq_true'] at hw
+    rcases hw with (hs | ⟨hr, hu⟩) | ⟨⟨a, ha, hs, he⟩, hkeep⟩
+    · exact walkL_sound P U R k b hs
+    · exact Reachable.root hb hr hu
+    · exact Reachable.step (walkL_sound P U R k a hs) ⟨ha, hb, he⟩ hkeep
+
+private theorem walkL_fixed_or_count (P : Pkg) (U R : Fix) :
+    ∀ k, (∀ b < P.length, walk P U R (getAt (walkL P U R k)) b = true →
+            getAt (walkL P U R k) b = true) ∨
+         k ≤ count P.length (getAt (walkL P U R k))
+  | 0 => Or.inr (Nat.zero_le _)
+  | k + 1 => by
+    by_cases hfix : ∀ b < P.length, walk P U R (getAt (walkL P U R k)) b = true →
+        getAt (walkL P U R k) b = true
+    · have heq : getAt (walkL P U R (k + 1)) = getAt (walkL P U R k) := by
+        funext b
+        by_cases hb : b < P.length
+        · simp only [walkL, getAt_tab, hb, decide_true, Bool.true_and]
+          cases hs : getAt (walkL P U R k) b with
+          | true => simp [walk, hs]
+          | false =>
+            cases hw : walk P U R (getAt (walkL P U R k)) b with
+            | false => rfl
+            | true =>
+              have := hfix b hb hw
+              rw [hs] at this
+              exact absurd this (by simp)
+        · have h1 : getAt (walkL P U R (k + 1)) b = false := by simp [walkL, getAt_tab, hb]
+          have h2 : getAt (walkL P U R k) b = false := by
+            cases hs : getAt (walkL P U R k) b with
+            | false => rfl
+            | true => exact absurd (walkL_within P U R k b hs) hb
+          rw [h1, h2]
+      left
+      simpa [heq] using hfix
+    · have hcnt : k ≤ count P.length (getAt (walkL P U R k)) := by
+        rcases walkL_fixed_or_count P U R k with hf | hc
+        · exact absurd hf hfix
+        · exact hc
+      have hex : ∃ b, b < P.length ∧ walk P U R (getAt (walkL P U R k)) b = true ∧
+          getAt (walkL P U R k) b = false := by
+        apply Classical.byContradiction
+        intro hne
+        apply hfix
+        intro b hb hw
+        cases hs : getAt (walkL P U R k) b with
+        | true => rfl
+        | false => exact absurd ⟨b, hb, hw, hs⟩ hne
+      obtain ⟨b, hb, hw, hs⟩ := hex
+      have hnext : getAt (walkL P U R (k + 1)) b = true := by
+        simp [walkL, getAt_tab, hb, hw]
+      have hlt : count P.length (getAt (walkL P U R k)) <
+          count P.length (getAt (walkL P U R (k + 1))) :=
+        count_lt_of_sub (walkL_mono_step P U R k) hb hnext hs
+      right
+      omega
+
+private theorem walkL_fixed (P : Pkg) (U R : Fix) :
+    ∀ b < P.length, walk P U R (reach P U R) b = true → reach P U R b = true := by
+  rcases walkL_fixed_or_count P U R (P.length + 1) with hf | hc
+  · exact hf
+  · have hle : count P.length (reach P U R) ≤ P.length := by
+      unfold count
+      exact Nat.le_trans (List.length_filter_le _ _) (by simp)
+    unfold reach at hle
+    omega
+
+private theorem walkL_complete (P : Pkg) (U R : Fix) {b : Nat} (h : Reachable P U R b) :
+    reach P U R b = true := by
+  induction h with
+  | root ha hr hu =>
+    apply walkL_fixed P U R _ ha
+    simp [walk, hr, hu]
+  | step _ he hkeep ih =>
+    obtain ⟨ha, hb, hedge⟩ := he
+    apply walkL_fixed P U R _ hb
+    simp only [walk, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.mem_range,
+      Bool.not_eq_true']
+    exact Or.inr ⟨⟨_, ha, ih, hedge⟩, hkeep⟩
+
+/-- `reach` is sound and complete with respect to inductive graph reachability `Reachable`:
+`walkL` after `P.length + 1` steps captures every node reachable from kept roots `R` through kept
+declarations and into types, and nothing else. -/
+theorem reach_iff_reachable (P : Pkg) (U R : Fix) (b : Nat) :
+    reach P U R b = true ↔ Reachable P U R b :=
+  ⟨walkL_sound P U R (P.length + 1) b, walkL_complete P U R⟩
+
 /-- A type the roots another package uses reach is used. -/
 def used (P : Pkg) (U : Fix) (i : Nat) : Bool :=
   P.isType i && reach P U P.outsideRoot i
 
 /-- What settling takes out of the fix set, given `U`, all that does not keep its name: a
-type any root reaches, a value of a set whose type is used, and a value of a set another
-value of which keeps its name. -/
+type any root reaches, a value of a const block whose type is used, and a value of a const block
+another value of which keeps its name. -/
 @[noinline] def takenOutBy (P : Pkg) (U all out : Fix) (c : Nat) : Bool :=
   match P[c]? with
   | some d =>
     match d.kind, d.set with
     | .type, _ => all c
     | .value, some s =>
-      (P.isType s && out s) ||
+      (P.isType s.typ && out s.typ) ||
         (List.range P.length).any fun e =>
-          e != c && (P[e]?.map (·.set == some s)).getD false && !U e
+          e != c && (P[e]?.map fun d' => d'.set.any (·.id == s.id)).getD false && !U e
     | _, _ => false
   | none => false
 
@@ -436,8 +639,8 @@ def takenOutL (P : Pkg) (U : Fix) : List Bool :=
 
 def takenOut (P : Pkg) (U : Fix) : Fix := getAt (takenOutL P U)
 
-/-- The walk reaches more when fewer declarations keep their names... and no less when more
-do not. -/
+/-- The walk is antitone in `U`: fixing more declarations (larger `U`) can only shrink what is
+reached, while fixing fewer can only grow it. -/
 private theorem walk_anti (P : Pkg) {U V R S S' : Fix} (hUV : U.sub V) (hS : S'.sub S) :
     Fix.sub (walk P V R S') (walk P U R S) := by
   intro b h
@@ -518,11 +721,11 @@ theorem takenOut_anti (P : Pkg) (X : Fix) : Antitone (takenOutWith P X) := by
 
 /-! ## Claims on the package -/
 
-/-- Values of one set: after settling, each is fixed or none is. A value left out keeps its
-name, and holds every other. -/
-theorem sets_stay_whole (P : Pkg) (J : Fix) (hJ : Within P.length J) {c e s : Nat} {d : Decl}
-    (hd : P[c]? = some d) (hk : d.kind = .value) (hs : d.set = some s)
-    (he : (P[e]?.map (·.set == some s)).getD false = true) (hce : c ≠ e)
+/-- Values of one const block (`s.id`): after settling, each is fixed or none is. A value left
+out keeps its name, and holds every other value of the same block. -/
+theorem sets_stay_whole (P : Pkg) (J : Fix) (hJ : Within P.length J) {c e : Nat} {s : ConstSet}
+    {d : Decl} (hd : P[c]? = some d) (hk : d.kind = .value) (hs : d.set = some s)
+    (he : (P[e]?.map fun d' => d'.set.any (·.id == s.id)).getD false = true) (hce : c ≠ e)
     (hfix : settle P.length (takenOutWith P (fun _ => false)) J c = true) :
     settle P.length (takenOutWith P (fun _ => false)) J e = true := by
   have hcl := settle_closed (T := takenOutWith P (fun _ => false)) J hJ c hfix
@@ -533,7 +736,7 @@ theorem sets_stay_whole (P : Pkg) (J : Fix) (hJ : Within P.length J) {c e s : Na
   cases hse : settle P.length (takenOutWith P (fun _ => false)) J e
   · exfalso
     have hany : ((List.range P.length).any fun e' => e' != c &&
-        (P[e']?.map (·.set == some s)).getD false &&
+        (P[e']?.map fun d' => d'.set.any (·.id == s.id)).getD false &&
         !(Fix.union (fun _ => false) (settle P.length (takenOutWith P fun _ => false) J)) e') =
         true := by
       rw [List.any_eq_true]
@@ -545,11 +748,13 @@ theorem sets_stay_whole (P : Pkg) (J : Fix) (hJ : Within P.length J) {c e s : Na
     exact absurd hcl (by simp)
   · rfl
 
-/-- Once settled, nothing that keeps its name hands out a fixed type: the fixes leave no
-exported declaration returning a type its callers cannot name. -/
+/-- Once settled, no path from any kept root through kept declarations reaches a fixed type:
+the fixes leave no exported declaration returning a type its callers cannot name. -/
 theorem nothing_hands_out_a_fixed_type (P : Pkg) (J : Fix) (hJ : Within P.length J) (c : Nat)
-    (ht : P.isType c) (hfix : settle P.length (takenOutWith P (fun _ => false)) J c = true) :
-    reach P (settle P.length (takenOutWith P (fun _ => false)) J) P.root c = false := by
+    (ht : P.isType c = true)
+    (hfix : settle P.length (takenOutWith P (fun _ => false)) J c = true) :
+    ¬ Reachable P (settle P.length (takenOutWith P (fun _ => false)) J) P.root c := by
+  intro hreach
   have hcl := settle_closed (T := takenOutWith P (fun _ => false)) J hJ c hfix
   have hcn : c < P.length := hJ c (rounds_sub P.length J c hfix)
   simp only [Pkg.isType, Pkg.kind, beq_iff_eq] at ht
@@ -562,13 +767,18 @@ theorem nothing_hands_out_a_fixed_type (P : Pkg) (J : Fix) (hJ : Within P.length
       funext i; simp [Fix.union]
     simp only [takenOutWith, takenOut, takenOutL, getAt_tab, takenOutBy, hd, ht, hcn, decide_true,
       Bool.true_and, hU] at hcl
-    exact hcl
+    have hr := (reach_iff_reachable P (settle P.length (takenOutWith P (fun _ => false)) J)
+      P.root c).mpr hreach
+    unfold reach at hr
+    rw [hcl] at hr
+    exact absurd hr (by simp)
 
 /-! ## Rejected rules of settling
 
-Each rule below changes what stops the walk, or drops the hold of a set, and the package beside
-it shows what breaks. `X` is what an earlier run unexported, and `F` what this run fixes. The
-walk stops a root at `Rstop` and a method at `Mstop`; the real walk stops both at `X ∪ F`. -/
+Each rule below changes what stops the walk, drops the hold of a set, or merges distinct const
+blocks of the same type, and the package beside it shows what breaks. `X` is what an earlier run
+unexported, and `F` what this run fixes. The walk stops a root at `Rstop` and a method at `Mstop`;
+the real walk stops both at `X ∪ F`. -/
 
 def walkV (P : Pkg) (Rstop Mstop R : Fix) (S : Fix) (b : Nat) : Bool :=
   S b || (R b && !Rstop b) ||
@@ -580,8 +790,9 @@ def walkVL (P : Pkg) (Rstop Mstop R : Fix) : Nat → List Bool
   | k + 1 => tab P.length (walkV P Rstop Mstop R (getAt (walkVL P Rstop Mstop R k)))
 
 /-- A rule's run: `rootsX` stops a root only at what an earlier run unexported, `methodsX` a
-method, and `hold` keeps the hold of a set. -/
-def runV (P : Pkg) (rootsX methodsX hold : Bool) (J X : Fix) : List Bool :=
+method, `hold` keeps the hold of a block, and `byType` keys blocks by their type instead of block
+identity. -/
+def runV (P : Pkg) (rootsX methodsX hold byType : Bool) (J X : Fix) : List Bool :=
   settleL P.length (fun F =>
     let U := X.union F
     let reachFrom (R : Fix) := getAt (walkVL P (if rootsX then X else U) (if methodsX then X else U) R
@@ -594,15 +805,16 @@ def runV (P : Pkg) (rootsX methodsX hold : Bool) (J X : Fix) : List Bool :=
         match d.kind, d.set with
         | .type, _ => all c
         | .value, some s =>
-          (P.isType s && out s) || (hold && (List.range P.length).any fun e =>
-            e != c && (P[e]?.map (·.set == some s)).getD false && !U e)
+          (P.isType s.typ && out s.typ) || (hold && (List.range P.length).any fun e =>
+            e != c && (P[e]?.map fun d' => d'.set.any fun s' =>
+              if byType then s'.typ == s.typ else s'.id == s.id).getD false && !U e)
         | _, _ => false
       | none => false) fun i => J i && !X i
 
 /-- Both runs of a rule: the second with the first's fixes unexported. -/
-def twoRuns (P : Pkg) (rootsX methodsX hold : Bool) (J : Fix) : List Bool × List Bool :=
-  let r₁ := runV P rootsX methodsX hold J fun _ => false
-  (r₁, runV P rootsX methodsX hold J (getAt r₁))
+def twoRuns (P : Pkg) (rootsX methodsX hold byType : Bool) (J : Fix) : List Bool × List Bool :=
+  let r₁ := runV P rootsX methodsX hold byType J fun _ => false
+  (r₁, runV P rootsX methodsX hold byType J (getAt r₁))
 
 /-- A type `T` withheld before settling, its method `M`, and the type `U` that `M` returns.
 The same run unexports `M`, and so nothing that keeps its name hands `U` out. -/
@@ -614,8 +826,8 @@ finds `M` exported, fixes it: one run of -fix does not settle the package. The r
 `M` and `U` together. -/
 theorem follow_fixed_member_rule_rejected :
     let J : Fix := fun i => i == 1 || i == 2
-    twoRuns methodPkg false true true J = ([false, true, false], [false, false, true]) ∧
-    twoRuns methodPkg false false true J = ([false, true, true], [false, false, false]) := by
+    twoRuns methodPkg false true true false J = ([false, true, false], [false, false, true]) ∧
+    twoRuns methodPkg false false true false J = ([false, true, true], [false, false, false]) := by
   decide
 
 /-- A func `F` that returns a type `T`, both unexported by the run. -/
@@ -626,20 +838,35 @@ never fixed, though once `F` is unexported nothing hands it out. The real walk f
 together. -/
 theorem fixed_root_rule_rejected :
     let J : Fix := fun i => i < 2
-    twoRuns funcPkg true false true J = ([true, false], [false, false]) ∧
-    twoRuns funcPkg false false true J = ([true, true], [false, false]) := by
+    twoRuns funcPkg true false true false J = ([true, false], [false, false]) ∧
+    twoRuns funcPkg false false true false J = ([true, true], [false, false]) := by
   decide
 
-/-- A type `T`, and two values of its const set, the second withheld before settling. -/
+/-- A type `T`, and two values of its const block, the second withheld before settling. -/
 def setPkg : Pkg :=
-  [⟨.type, false, [], none⟩, ⟨.value, false, [0], some 0⟩, ⟨.value, false, [0], some 0⟩]
+  [⟨.type, false, [], none⟩, ⟨.value, false, [0], some ⟨0, 0⟩⟩, ⟨.value, false, [0], some ⟨0, 0⟩⟩]
 
-/-- Without the hold, the first value is fixed while the second keeps its name: the set is
+/-- Without the hold, the first value is fixed while the second keeps its name: the block is
 split, which `sets_stay_whole` rules out. -/
 theorem sibling_hold_rule_rejected :
     let J : Fix := fun i => i == 1
-    (twoRuns setPkg false false false J).1 = [false, true, false] ∧
-    (twoRuns setPkg false false true J).1 = [false, false, false] := by
+    (twoRuns setPkg false false false false J).1 = [false, true, false] ∧
+    (twoRuns setPkg false false true false J).1 = [false, false, false] := by
+  decide
+
+/-- A type `T` with two separate `const` blocks: block 0 has a value withheld before settling,
+and block 1 has two fixable values. -/
+def twoBlocksPkg : Pkg :=
+  [⟨.type, false, [], none⟩,
+   ⟨.value, false, [0], some ⟨0, 0⟩⟩, ⟨.value, false, [0], some ⟨0, 0⟩⟩,
+   ⟨.value, false, [0], some ⟨1, 0⟩⟩, ⟨.value, false, [0], some ⟨1, 0⟩⟩]
+
+/-- Keying const sets by their type merges distinct `const` blocks: the withheld value in block 0
+would wrongly hold block 1 as well. Go's `*constSet` is per block, so block 1 is fixed. -/
+theorem merged_sets_rule_rejected :
+    let J : Fix := fun i => i == 1 || i == 3 || i == 4
+    (twoRuns twoBlocksPkg false false true true J).1 = [false, false, false, false, false] ∧
+    (twoRuns twoBlocksPkg false false true false J).1 = [false, false, false, true, true] := by
   decide
 
 end Declscope.ShrinkSettle

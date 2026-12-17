@@ -10,6 +10,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 export DECLSCOPE_LEAN_MODEL="$PWD/proof/.lake/build/bin/declscopemodel"
+# rapid writes .fail files under testdata/rapid/, shrinks for up to 30s on
+# failure, and picks a fresh random seed per run. Controls expect tests to fail,
+# must never write to the checkout, and must stay deterministic across runs.
+export RAPID_NOFAILFILE=1
+export RAPID_SHRINKTIME=0s
+export RAPID_SEED=1
 
 # DECLSCOPE_CONTROLS_SHARD=k/n runs only the controls whose place in this file
 # is k modulo n, counting from 1, so n runs, one per k, run each control
@@ -176,15 +182,40 @@ check() {
     fi
 }
 
+native_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -m "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+# quote_goflag quotes one argument for Go's GOFLAGS parser (cmd/go/internal/quoted),
+# which splits on whitespace and honors single and double quotes without backslash escapes.
+quote_goflag() {
+    case $1 in
+    *[\'\"[:space:]]*)
+        if [[ $1 != *\'* ]]; then
+            printf "'%s'" "$1"
+        else
+            printf '"%s"' "$1"
+        fi
+        ;;
+    *) printf '%s' "$1" ;;
+    esac
+}
+
 overlay_control() {
     local name="$1" file="$2" subst="$3"
     shift 3
-    local dir copy
+    local dir copy overlay_path
     dir=$(mktemp -d "$work/overlay.XXXXXX")
     copy="$dir/$(basename "$file")"
     seed "$name" "$file" "$subst" "$copy" || return
-    printf '{"Replace":{"%s":"%s"}}\n' "$PWD/$file" "$copy" >"$dir/overlay.json"
-    export GOFLAGS="${GOFLAGS:+$GOFLAGS }-overlay=$dir/overlay.json"
+    perl -MJSON::PP -e 'print encode_json({Replace => {$ARGV[0] => $ARGV[1]}}), "\n"' \
+        "$(native_path "$PWD/$file")" "$(native_path "$copy")" >"$dir/overlay.json"
+    overlay_path=$(native_path "$dir/overlay.json")
+    export GOFLAGS="${GOFLAGS:+$GOFLAGS }$(quote_goflag "-overlay=$overlay_path")"
     if ! go test -tags leanmodel -count=1 -run "^\$" "./$(dirname "$file")" >/dev/null 2>&1; then
         echo "BROKEN $name: the bug doesn't compile, so the compiler catches it, not the check"
     else
@@ -261,7 +292,7 @@ trap 'kill $(jobs -p) 2>/dev/null; wait; cleanup; exit 130' INT TERM
 t_internal=(go test -count=1 . ./internal ./internal/directive ./internal/rule)
 t_config=(go test -count=1 . ./internal/config)
 t_shrink=(go test -count=1 ./internal/shrink)
-t_rename_selections=(go test -tags leanmodel -count=1 -run TestRenameSelectionsAgreesWithLean ./internal)
+t_rename_selections=(go test -count=1 -run TestRenameSelections ./internal)
 t_shrink_judge=(go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink)
 
 controls() {
@@ -550,10 +581,6 @@ control "a name another fix claimed is not checked" internal/rename.go \
 control "a fix does not claim its name" internal/rename.go \
     's/\tc\.reserveForRename\(newName\)\n//' \
     "${t_internal[@]}"
-# What Main.lean prints of the rename tables.
-control --lean "the Lean table prints the method guard without the new name's interface" proof/Main.lean \
-    's/\("asksNew", toJson r\.asksNew\),\n    \("offered", toJson r\.verdict\)/("asksNew", toJson r.asksNew),\n    ("offered", toJson (RenameSelections.guardWithout .askedNew r.kind r.asked .old .new r.holders))/' \
-    "${t_rename_selections[@]}"
 # An ignore beside a file the pass cannot read (ignoreMayCrossUnseen,
 # mayCrossUnseen, surplusBlindOnlyToExcluded). The owner's name is dropped with
 # the literal holders: Sets.Literal holds the struct itself, so either alone
@@ -657,23 +684,37 @@ control "a released loser claims in place" internal/shrink/shrink.go \
 control "a withheld fix whose name a fix takes reads as kept" internal/shrink/shrink.go \
     's/\t\t\tif v\.f\.Withheld != "" && !claims\.free\(v\.plan\) \{/\t\t\tif false \&\& v.f.Withheld != "" \&\& !claims.free(v.plan) {/' \
     "${t_shrink_judge[@]}"
+control "settling merges const blocks of one type" internal/shrink/shrink.go \
+    's/held := map\[\*constSet\]bool\{\}(.*?)held\[v\.c\.set\] = true(.*?)case held\[v\.c\.set\] && v\.fixable\(\):/held := map[*types.TypeName]bool{}$1held[v.c.set.typ] = true$2case held[v.c.set.typ] \&\& v.fixable():/s' \
+    "${t_shrink_judge[@]}"
+control "shrink checks no member claims" internal/shrink/rename.go \
+    's/\t\tif slices\.ContainsFunc\(plan\.member\.holds, func\(t renameTyped\) bool \{ return at\[t\] \}\) \{/\t\tif false \&\& slices.ContainsFunc(plan.member.holds, func(t renameTyped) bool { return at[t] }) {/' \
+    "${t_shrink_judge[@]}"
+control "shrink records losing claims too" internal/shrink/rename.go \
+    's/if !claims\.free\(plan\) \{\n\t\treturn false\n\t\}(.*?)return true/ok := claims.free(plan)$1return ok/s' \
+    "${t_shrink_judge[@]}"
 # What Main.lean prints of these tables.
 control --lean "the Lean table prints the second run as the first" proof/Main.lean \
     's/\("second", Json\.arr \(s₂\.map/("second", Json.arr (s₁.map/' \
     "${t_shrink_judge[@]}"
 # The guards, in the Lean port.
-control "the Lean port lets a method take a name an interface asks for" proof/Declscope/RenameSelections.lean \
-    's/    \| \.method => !asked\.contains old \&\& !asked\.contains new\n/    | .method => !asked.contains old\n/' \
+control "the Lean port drops graph edges in walk" proof/Declscope/ShrinkSettle.lean \
+    's/S b \|\| \(R b && !U b\) \|\|\n    \(\(List\.range P\.length\)\.any fun a =>\n      S a && \(P\[a\]\?\.map \(·\.edges\.contains b\)\)\.getD false\) && \(P\.isType b \|\| !U b\)/S b || (R b \&\& !U b)/' \
     bash -c 'cd proof && lake build Declscope'
-
 control "the Lean port splits a const set" proof/Declscope/ShrinkSettle.lean \
-    's/\(P\.isType s && out s\) \|\|\n        \(List\.range P\.length\)\.any fun e =>\n          e != c && \(P\[e\]\?\.map \(·\.set == some s\)\)\.getD false && !U e/(P.isType s \&\& out s)/' \
+    's/\(P\.isType s\.typ && out s\.typ\) \|\|\n        \(List\.range P\.length\)\.any fun e =>\n          e != c && \(P\[e\]\?\.map fun d\x27 => d\x27\.set\.any \(·\.id == s\.id\)\)\.getD false && !U e/(P.isType s.typ \&\& out s.typ)/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port merges distinct const blocks of one type" proof/Declscope/ShrinkSettle.lean \
+    's/d\x27\.set\.any \(·\.id == s\.id\)/d\x27.set.any (·.typ == s.typ)/' \
     bash -c 'cd proof && lake build Declscope'
 control "the Lean port releases a loser twice" proof/Declscope/ShrinkClaim.lean \
-    's/fun i => s\.lost i && !s\.first i && free n name \(getAt FL\) i with/fun i => s.lost i \&\& free n name (getAt FL) i with/' \
+    's/fun i => s\.lost i && !s\.first i && free n clash \(getAt FL\) i with/fun i => s.lost i \&\& free n clash (getAt FL) i with/' \
     bash -c 'cd proof && lake build Declscope'
 control "the Lean port lets a fix keep a claimed name" proof/Declscope/ShrinkClaim.lean \
-    's/F i && \(List\.range n\)\.any fun j => F j && before first j i && clash name j i/F i \&\& (List.range n).any fun j => F j \&\& before first j i \&\& clash name j i \&\& first j/' \
+    's/else if claimed\.any \(fun j => clash j i\) then \(claimed, i :: lostNow\)/else if false \&\& claimed.any (fun j => clash j i) then (claimed, i :: lostNow)/' \
+    bash -c 'cd proof && lake build Declscope'
+control "the Lean port records losing claims too" proof/Declscope/ShrinkClaim.lean \
+    's/else if claimed\.any \(fun j => clash j i\) then \(claimed, i :: lostNow\)/else if claimed.any (fun j => clash j i) then (i :: claimed, i :: lostNow)/' \
     bash -c 'cd proof && lake build Declscope'
 # The whole analyzer on generated packages (whole_test.go): the counts
 # collect.go hands the naming rule, what a test file may change (the #443

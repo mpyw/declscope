@@ -15,6 +15,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+	"pgregory.net/rapid"
 )
 
 // fixtureDiagnostics is the analyzer's output for one pass, by category and
@@ -68,7 +69,7 @@ func fixtureAnalyze(t *testing.T, dir string, files map[string]string, variant [
 // is emptied first) so unseen scans see them on disk.
 //
 //declscope:shared // analyzer unit tests and whole_test.go build analysis passes through it
-func fixturePass(t *testing.T, dir string, files map[string]string, variant []string) *analysis.Pass {
+func fixturePass(t rapid.TB, dir string, files map[string]string, variant []string) *analysis.Pass {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {

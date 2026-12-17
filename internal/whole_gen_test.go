@@ -13,9 +13,10 @@ package internal
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
+
+	"pgregory.net/rapid"
 
 	"github.com/mpyw/declscope/internal/rule"
 	"github.com/mpyw/declscope/internal/scope"
@@ -94,10 +95,24 @@ func (f *wholeFile) declares() bool {
 	return f.imports || len(f.decls) > 0 || len(f.tail) > 0
 }
 
+// GoString summarizes the generated file for rapid failure logs.
+func (f *wholeFile) GoString() string {
+	return f.name
+}
+
 type wholePackage struct {
-	seed  uint64
 	opts  Options
 	files []*wholeFile
+}
+
+// GoString summarizes the generated package for rapid failure logs.
+func (p *wholePackage) GoString() string {
+	names := make([]string, len(p.files))
+	for i, f := range p.files {
+		names[i] = f.name
+	}
+	return fmt.Sprintf("wholePackage{files:%v, opts:{qualify:%v, nameExported:%v, namingFix:%v, boundary:%v, surplus:%v, unused:%v, unexported:%v}}",
+		names, p.opts.Qualify, p.opts.NameExported, p.opts.NamingFix, p.opts.Boundary, p.opts.Surplus, p.opts.Unused, p.opts.Unexported)
 }
 
 // wholeWords are the words names are made of. None carries a namespace the
@@ -108,13 +123,26 @@ lock open shut hold flip rest bump halt step ping`)
 
 // wholeGen holds the state of one package being generated.
 type wholeGen struct {
-	r     *rand.Rand
+	t     *rapid.T
 	words []string
 	taken map[string]bool
 	p     *wholePackage
 }
 
-func (g *wholeGen) chance(percent int) bool { return g.r.IntN(100) < percent }
+// chance returns true with probability approximately percent/100 (quantized to
+// 1/128) using unbiased rapid.Bool draws so rapid's small-integer bias does not
+// skew package shapes, while shrinking toward false.
+func (g *wholeGen) chance(percent int) bool {
+	const bits = 7
+	var u int
+	for range bits {
+		u <<= 1
+		if rapid.Bool().Draw(g.t, "") {
+			u |= 1
+		}
+	}
+	return u*100 >= (100-percent)<<bits
+}
 
 // word takes a word no name of the package has used. Once the list runs out,
 // it joins two.
@@ -127,7 +155,6 @@ func (g *wholeGen) word() string {
 				}
 			}
 		}
-		g.r.Shuffle(len(g.words), func(i, j int) { g.words[i], g.words[j] = g.words[j], g.words[i] })
 	}
 	w := g.words[0]
 	g.words = g.words[1:]
@@ -149,7 +176,7 @@ func (g *wholeGen) name(ns *wholeNamespace, exported, member bool) string {
 			}
 		}
 	}
-	place := places[g.r.IntN(len(places))]
+	place := rapid.SampledFrom(places).Draw(g.t, "place")
 	var name string
 	switch place {
 	case "absent":
@@ -177,14 +204,13 @@ func wholeCase(name string, exported bool) string {
 }
 
 func (g *wholeGen) slot() string {
-	switch n := g.r.IntN(10); {
-	case n < 7:
+	if !g.chance(30) {
 		return "doc"
-	case n < 9:
-		return "shared"
-	default:
+	}
+	if g.chance(33) {
 		return "private"
 	}
+	return "shared"
 }
 
 func (g *wholeGen) file(name string, ns *wholeNamespace, test bool) *wholeFile {
@@ -210,17 +236,17 @@ func (g *wholeGen) fill(f *wholeFile, max int) {
 		}
 	}
 	f.imports = g.chance(15)
-	for range 1 + g.r.IntN(max) {
+	for range rapid.IntRange(1, max).Draw(g.t, "declCount") {
 		g.decl(f)
 	}
 }
 
 func (g *wholeGen) decl(f *wholeFile) {
-	kinds := []wholeKind{wholeFunc, wholeFunc, wholeVar, wholeConst, wholeType, wholeType}
+	kinds := []wholeKind{wholeFunc, wholeType, wholeVar, wholeConst, wholeFunc, wholeType}
 	if f.test {
 		kinds = append(kinds, wholeTest)
 	}
-	k := kinds[g.r.IntN(len(kinds))]
+	k := rapid.SampledFrom(kinds).Draw(g.t, "declKind")
 	d := &wholeDecl{kind: k, file: f, exported: g.chance(25), slot: g.slot()}
 	if k == wholeTest {
 		// A test is exported, and a scope directive on it says nothing.
@@ -233,15 +259,19 @@ func (g *wholeGen) decl(f *wholeFile) {
 		d.name = g.name(f.ns, d.exported, false)
 	}
 	if k == wholeType {
-		for range g.r.IntN(3) {
+		for range rapid.IntRange(0, 2).Draw(g.t, "fieldCount") {
 			m := &wholeDecl{kind: wholeField, file: f, owner: d, exported: g.chance(25), slot: g.slot()}
 			m.name = g.name(f.ns, m.exported, true)
 			d.fields = append(d.fields, m)
 		}
 		if len(d.fields) > 0 && g.chance(40) {
-			d.ctor = "Make" + wholeTitle(d.name)
+			ctor := "Make" + wholeTitle(d.name)
 			if !d.file.ns.core && d.file.ns.canPrefix {
-				d.ctor = "Make" + wholeTitle(d.file.ns.key) + wholeTitle(d.name)
+				ctor = "Make" + wholeTitle(d.file.ns.key) + wholeTitle(d.name)
+			}
+			if !g.taken[ctor] {
+				g.taken[ctor] = true
+				d.ctor = ctor
 			}
 		}
 	}
@@ -262,7 +292,7 @@ func (g *wholeGen) method(files []*wholeFile) {
 	if len(types) == 0 {
 		return
 	}
-	owner := types[g.r.IntN(len(types))]
+	owner := rapid.SampledFrom(types).Draw(g.t, "methodOwner")
 	var hosts []*wholeFile
 	for _, f := range files {
 		// A method of a type a test file declares is declared in a test file.
@@ -270,7 +300,7 @@ func (g *wholeGen) method(files []*wholeFile) {
 			hosts = append(hosts, f)
 		}
 	}
-	f := hosts[g.r.IntN(len(hosts))]
+	f := rapid.SampledFrom(hosts).Draw(g.t, "methodHost")
 	m := &wholeDecl{kind: wholeMethod, file: f, owner: owner, exported: g.chance(25), slot: g.slot()}
 	m.name = g.name(f.ns, m.exported, false)
 	// A method must not share a name with a field of its type.
@@ -280,13 +310,15 @@ func (g *wholeGen) method(files []*wholeFile) {
 	f.decls = append(f.decls, m)
 }
 
-// wholeGenerate writes package seed: the namespaces, the files of each, the
-// declarations, the uses and the options are all drawn from seed.
-func wholeGenerate(seed uint64) *wholePackage {
-	r := rand.New(rand.NewPCG(seed, 0x5eed))
-	words := slices.Clone(wholeWords)
-	r.Shuffle(len(words), func(i, j int) { words[i], words[j] = words[j], words[i] })
-	g := &wholeGen{r: r, words: words, taken: map[string]bool{}, p: &wholePackage{seed: seed}}
+// wholePackageGen returns a rapid generator for synthetic Go packages.
+func wholePackageGen() *rapid.Generator[*wholePackage] {
+	return rapid.Custom(wholeGenerate)
+}
+
+// wholeGenerate draws one synthetic package: the namespaces, the files of each,
+// the declarations, the uses and the options.
+func wholeGenerate(t *rapid.T) *wholePackage {
+	g := &wholeGen{t: t, words: slices.Clone(wholeWords), taken: map[string]bool{}, p: &wholePackage{}}
 	g.p.opts = g.options()
 
 	for _, ns := range []*wholeNamespace{wholeUser, wholeOrder, whole2fa} {
@@ -322,7 +354,7 @@ func wholeGenerate(seed uint64) *wholePackage {
 	if len(g.p.files) == 0 {
 		g.fill(g.file("user.go", wholeUser, false), 4)
 	}
-	for range g.r.IntN(3) {
+	for range rapid.IntRange(0, 2).Draw(g.t, "methodCount") {
 		g.method(g.p.files)
 	}
 	if g.chance(20) {
@@ -336,14 +368,20 @@ func wholeGenerate(seed uint64) *wholePackage {
 
 func (g *wholeGen) options() Options {
 	opts := DefaultOptions()
-	opts.Qualify = []rule.QualifyMode{rule.QualifyModeNever, rule.QualifyModeOnDemand, rule.QualifyModeOnDemand, rule.QualifyModeAlways}[g.r.IntN(4)]
+	opts.Qualify = rapid.SampledFrom([]rule.QualifyMode{
+		rule.QualifyModeNever, rule.QualifyModeOnDemand, rule.QualifyModeOnDemand, rule.QualifyModeAlways,
+	}).Draw(g.t, "qualify")
 	opts.NameExported = g.chance(30)
 	opts.NamingFix = g.chance(50)
 	if g.chance(10) {
 		opts.Boundary = rule.BoundaryModeOff
 	}
-	opts.Surplus = []rule.SurplusMode{rule.SurplusModeOff, rule.SurplusModeLoose, rule.SurplusModeStrict, rule.SurplusModeStrict}[g.r.IntN(4)]
-	opts.Unused = []rule.UnusedMode{rule.UnusedModeOff, rule.UnusedModeLoose, rule.UnusedModeStrict, rule.UnusedModeStrict}[g.r.IntN(4)]
+	opts.Surplus = rapid.SampledFrom([]rule.SurplusMode{
+		rule.SurplusModeOff, rule.SurplusModeLoose, rule.SurplusModeStrict, rule.SurplusModeStrict,
+	}).Draw(g.t, "surplus")
+	opts.Unused = rapid.SampledFrom([]rule.UnusedMode{
+		rule.UnusedModeOff, rule.UnusedModeLoose, rule.UnusedModeStrict, rule.UnusedModeStrict,
+	}).Draw(g.t, "unused")
 	if g.chance(15) {
 		opts.Unexported = scope.Shared
 	}
@@ -376,7 +414,7 @@ func (g *wholeGen) uses() {
 			if len(cands) == 0 {
 				break
 			}
-			out = append(out, cands[g.r.IntN(len(cands))])
+			out = append(out, rapid.SampledFrom(cands).Draw(g.t, "use"))
 		}
 		return out
 	}
@@ -385,13 +423,13 @@ func (g *wholeGen) uses() {
 		for _, d := range f.decls {
 			switch d.kind {
 			case wholeFunc, wholeMethod, wholeTest:
-				d.uses = pick(f, g.r.IntN(4), everything)
+				d.uses = pick(f, rapid.IntRange(0, 3).Draw(g.t, "funcUses"), everything)
 			case wholeVar:
-				d.uses = pick(f, g.r.IntN(2), func(u *wholeDecl) bool { return u.kind == wholeConst })
+				d.uses = pick(f, rapid.IntRange(0, 1).Draw(g.t, "varUses"), func(u *wholeDecl) bool { return u.kind == wholeConst })
 			}
 		}
 		if !f.generated && g.chance(30) {
-			f.tail = pick(f, 1+g.r.IntN(2), everything)
+			f.tail = pick(f, rapid.IntRange(1, 2).Draw(g.t, "tailUses"), everything)
 		}
 	}
 }
