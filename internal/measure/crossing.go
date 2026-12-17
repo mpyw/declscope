@@ -21,12 +21,14 @@ type Crossing struct {
 	// the mark the reader has to scan the table for it.
 	Mutual bool
 
-	// The declarations reached, by what became of each.
-	Declared  int
-	Baselined int
-	Reported  int
-	Ignored   int
-	Unchecked int
+	// The declarations reached, by what became of each. DeclaredTest counts
+	// those a //declscope:shared(test) opened to the tests of From.
+	Declared     int
+	DeclaredTest int
+	Baselined    int
+	Reported     int
+	Ignored      int
+	Unchecked    int
 
 	// Reached is how many of the reached namespace's declarations this row
 	// touches, over Declarations, which is that namespace's total. The
@@ -82,6 +84,8 @@ func (p Package) crossings() []Crossing {
 		switch e.State {
 		case EdgeDeclared:
 			c.Declared++
+		case EdgeDeclaredTest:
+			c.DeclaredTest++
 		case EdgeBaselined:
 			c.Baselined++
 		case EdgeReported:

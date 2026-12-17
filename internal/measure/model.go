@@ -46,6 +46,12 @@ const (
 	// //declscope:shared directive. The decision is recorded in the source.
 	EdgeDeclared EdgeState = "declared"
 
+	// EdgeDeclaredTest is a crossing from test files into a declaration a
+	// //declscope:shared(test) directive opened to them. The decision is
+	// recorded in the source, and is counted apart from EdgeDeclared: it
+	// shares nothing with production code.
+	EdgeDeclaredTest EdgeState = "declared(test)"
+
 	// EdgeBaselined is a crossing the baseline suppresses. The decision is
 	// deferred, not made.
 	EdgeBaselined EdgeState = "baselined"

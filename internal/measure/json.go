@@ -46,6 +46,7 @@ type jsonCrossing struct {
 	To           string `json:"to"`
 	Mutual       bool   `json:"mutual"`
 	Declared     int    `json:"declared"`
+	DeclaredTest int    `json:"declaredTest"`
 	Baselined    int    `json:"baselined"`
 	Reported     int    `json:"reported"`
 	Ignored      int    `json:"ignored"`
