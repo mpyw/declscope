@@ -192,7 +192,7 @@ func (w wholeTally) shapes(p *wholePackage) {
 		}
 	}
 	has("a file that declares nothing", func(f *wholeFile) bool { return !f.declares() })
-	has("a file that holds only an import", func(f *wholeFile) bool { return f.imports && len(f.decls)+len(f.tail) == 0 })
+	has("a file that holds only an import", func(f *wholeFile) bool { return f.imports && len(f.decls)+len(f.tail)+len(f.conversions) == 0 })
 	has("a namespace only test files declare", func(f *wholeFile) bool {
 		return f.test && f.declares() && !slices.ContainsFunc(p.files, func(g *wholeFile) bool {
 			return !g.test && !g.generated && g.ns == f.ns && g.declares()
@@ -206,6 +206,14 @@ func (w wholeTally) shapes(p *wholePackage) {
 	has("a foreign method", func(f *wholeFile) bool {
 		return slices.ContainsFunc(f.decls, (*wholeDecl).isForeignMethod)
 	})
+	has("a shared(test) directive", func(f *wholeFile) bool {
+		return f.scope == "shared(test)" || slices.ContainsFunc(f.decls, func(d *wholeDecl) bool {
+			return d.slot == "shared(test)" || slices.ContainsFunc(d.fields, func(m *wholeDecl) bool { return m.slot == "shared(test)" })
+		})
+	})
+	has("a file-level shared(test)", func(f *wholeFile) bool { return f.scope == "shared(test)" })
+	has("an interface conversion in a test file", func(f *wholeFile) bool { return len(f.conversions) > 0 })
+	has("a test file in a stated namespace", func(f *wholeFile) bool { return f.test && f.named })
 }
 
 func TestWholeNamespaceCounts(t *testing.T) {
@@ -596,19 +604,21 @@ func TestWholeFixSettles(t *testing.T) {
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Boundary), "widget.count"); !found || fixed {
 			t.Errorf("ordinary variant widget.count: found=%v fixed=%v, want true/false (deferred)", found, fixed)
 		}
-		// Test variant sees widget crossing, widens widget, and subsumes count.
+		// Test variant sees widget crossing from a test file alone, opens it
+		// to the tests (#471), and so cannot subsume count, which a non-test
+		// file reads: count gets its own //declscope:shared.
 		if found, fixed := findDiag(before[1], "user.go", string(rule.Boundary), "type widget"); !found || !fixed {
 			t.Errorf("test variant widget: found=%v fixed=%v, want true/true", found, fixed)
 		}
-		if found, fixed := findDiag(before[1], "user.go", string(rule.Boundary), "widget.count"); !found || fixed {
-			t.Errorf("test variant widget.count: found=%v fixed=%v, want true/false (subsumed)", found, fixed)
+		if found, fixed := findDiag(before[1], "user.go", string(rule.Boundary), "widget.count"); !found || !fixed {
+			t.Errorf("test variant widget.count: found=%v fixed=%v, want true/true (shared(test) on the type does not cover it)", found, fixed)
 		}
 		got := after["user.go"]
-		if !strings.Contains(got, "//declscope:shared\ntype widget") {
-			t.Errorf("expected //declscope:shared on widget:\n%s", got)
+		if !strings.Contains(got, "//declscope:shared(test)\ntype widget") {
+			t.Errorf("expected //declscope:shared(test) on widget:\n%s", got)
 		}
-		if strings.Contains(got, "//declscope:shared\n\tcount") {
-			t.Errorf("widget.count must not receive //declscope:shared:\n%s", got)
+		if !strings.Contains(got, "//declscope:shared\n\tcount") {
+			t.Errorf("widget.count must receive //declscope:shared:\n%s", got)
 		}
 	})
 
@@ -907,23 +917,27 @@ func TestWholeGeneratorCoverage(t *testing.T) {
 	}
 
 	tally.floor(t, map[string]int{
-		"packages with a file that declares nothing":             20,
-		"packages with a file that holds only an import":         20,
-		"packages with a namespace only test files declare":      40,
-		"packages with the core and its test file":               20,
-		"packages with a generated file":                         40,
-		"packages with a file in a stated namespace":             80,
-		"packages with a file-level scope directive":             40,
-		"packages with a namespace no name can start with":       100,
-		"packages with a foreign method":                         40,
-		"variants whose test files add a namespace":              40,
-		"variants with one namespace but for the test files":     10,
-		"packages -fix changes":                                  150,
-		"fixes applied, boundary":                                150,
-		"fixes applied, qualify":                                 50,
-		"fixes applied, surplus":                                 10,
-		"fixes applied, unused":                                  20,
-		"test files added that take the count past one":          40,
+		"packages with a file that declares nothing":           20,
+		"packages with a file that holds only an import":       20,
+		"packages with a namespace only test files declare":    40,
+		"packages with the core and its test file":             20,
+		"packages with a generated file":                       40,
+		"packages with a file in a stated namespace":           80,
+		"packages with a file-level scope directive":           40,
+		"packages with a namespace no name can start with":     100,
+		"packages with a foreign method":                       40,
+		"packages with a shared(test) directive":               80,
+		"packages with a file-level shared(test)":              10,
+		"packages with an interface conversion in a test file": 10,
+		"packages with a test file in a stated namespace":      40,
+		"variants whose test files add a namespace":            40,
+		"variants with one namespace but for the test files":   10,
+		"packages -fix changes":                                150,
+		"fixes applied, boundary":                              150,
+		"fixes applied, qualify":                               50,
+		"fixes applied, surplus":                               10,
+		"fixes applied, unused":                                20,
+		"test files added that take the count past one":        40,
 		"files renamed":                                          100,
 		"uses added inside a namespace":                          100,
 		"directives stated that move a boundary report, shared":  50,

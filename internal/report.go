@@ -51,11 +51,15 @@ type pendingReport struct {
 // widened at all. The test variant sees every file and decides on its own,
 // offering the member's fix exactly where its type is not widened. This is
 // the deferral that renames and directive removals already make.
-func (c *collection) subsumedByReport(pass *analysis.Pass, t *target, f finding, widened map[types.Object]bool) bool {
+//
+// A type widened to shared(test) subsumes only a member fix that states
+// shared(test) too. A member a non-test file uses still needs its own
+// //declscope:shared, which binds beneath the type's narrower directive.
+func (c *collection) subsumedByReport(pass *analysis.Pass, t *target, f finding, widened map[types.Object]scope.Scope) bool {
 	if f.rule != rule.Boundary || !t.contained || t.ownerObj == nil {
 		return false
 	}
-	if widened[t.ownerObj] {
+	if to, ok := widened[t.ownerObj]; ok && f.insert <= to {
 		return true
 	}
 	owner := c.byObj[t.ownerObj]
@@ -71,7 +75,7 @@ func (c *collection) report(pass *analysis.Pass, opts Options) {
 	// others. finding.widens marks what one is about to widen; subsumedByReport
 	// spells out why.
 	pending := make([]pendingReport, 0, len(c.targets))
-	widened := make(map[types.Object]bool)
+	widened := make(map[types.Object]scope.Scope)
 	for _, t := range c.targets {
 		p := pendingReport{t: t}
 		for _, f := range c.findingsOf(pass, opts, t) {
@@ -88,7 +92,7 @@ func (c *collection) report(pass *analysis.Pass, opts Options) {
 				continue
 			}
 			if f.widens(t) {
-				widened[t.obj] = true
+				widened[t.obj] = f.insert
 			}
 			p.findings = append(p.findings, f)
 		}
@@ -97,9 +101,18 @@ func (c *collection) report(pass *analysis.Pass, opts Options) {
 		}
 	}
 
+	// restated is every declaration a boundary fix in this run moves off the
+	// directive it took its scope from: its own fix writes one on it, or its
+	// type's fix writes one the member then takes.
+	restated := make(map[*target]bool)
 	for _, p := range pending {
 		for _, f := range p.findings {
+			if f.rule == rule.Boundary && len(f.fixes) > 0 {
+				restated[p.t] = true
+			}
 			if c.subsumedByReport(pass, p.t, f, widened) {
+				_, byOwner := widened[p.t.ownerObj]
+				restated[p.t] = byOwner && len(f.fixes) > 0
 				f.fixes = nil
 			}
 			pass.Report(analysis.Diagnostic{
@@ -115,7 +128,7 @@ func (c *collection) report(pass *analysis.Pass, opts Options) {
 	// Unused directives are reported only once every finding has been seen,
 	// since a type's directive may be used up by one of its members, which is
 	// reached later in the loop above.
-	c.reportUnusedScopeSites(pass, opts, widened)
+	c.reportUnusedScopeSites(pass, opts, widened, restated)
 
 	// Directive hygiene carries rules like every other check, so that
 	// //declscope:ignore unused or directive can silence one. A report with

@@ -15,6 +15,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 
 	"github.com/mpyw/declscope/internal/rule"
+	"github.com/mpyw/declscope/internal/scope"
 )
 
 // TestSurplusCountsAGuessAsReach pins that a field an unkeyed literal may
@@ -98,7 +99,7 @@ func surplusFindingsOf(t *testing.T, paths []string, guessed bool) int {
 		if field == nil {
 			t.Fatal("the field count is not a target")
 		}
-		c.unkeyedGuessed[field] = true
+		c.unkeyedGuessed[field] = append(c.unkeyedGuessed[field], ref{file: c.files[len(c.files)-1]})
 	}
 	s := c.computeSurplus(pass)
 	if s.blind {
@@ -145,8 +146,8 @@ var _ = makeUserRec().crossed
 			t.Fatal("userRec is not a target")
 		}
 		var names []string
-		for _, m := range c.surplusNarrowedByTypeFix(pass, opts, typ) {
-			names = append(names, m.name())
+		for _, n := range c.surplusNarrowedByTypeFix(pass, opts, typ, scope.Shared) {
+			names = append(names, n.t.name()+" "+n.to.String())
 		}
 		slices.Sort(names)
 		return names
@@ -154,7 +155,7 @@ var _ = makeUserRec().crossed
 
 	t.Run("full pass narrows only unexcused unexported lines", func(t *testing.T) {
 		got := narrowed(t, nil)
-		want := []string{"userRec.local"}
+		want := []string{"userRec.local private"}
 		if !slices.Equal(got, want) {
 			t.Errorf("narrowed = %v, want %v", got, want)
 		}

@@ -1,7 +1,9 @@
-// surplus.go implements the surplus rule: a //declscope:shared directive is
-// reported when declscope can see no use of what it widens from another
-// namespace. That strict never reports a reached declaration is the property
-// everything here serves.
+// surplus.go implements the surplus rule: a //declscope:shared or
+// //declscope:shared(test) directive is reported when a narrower scope admits
+// every use declscope can see of what it widens: none from another namespace,
+// or only uses in test files under //declscope:shared. That strict never
+// narrows a declaration below a use it can see is the property everything
+// here serves.
 //
 // The rule is unlike the others in that it concludes from an absence. boundary
 // needs a use to find and qualify reads a name, but this rule reports because
@@ -11,11 +13,17 @@
 // holding something up breaks a package the analysis never saw. Every check
 // below therefore silences the rule on a doubt, and there is no fix.
 //
+// Each way is a use from a test file or from another file. A use the rule
+// cannot place counts as one from a non-test file, the side that keeps a
+// directive wide.
+//
 // Every way a declaration is reached, and what answers for it:
 //
 //   - another namespace spells the name, or an unkeyed literal of an exact
 //     type writes it -> c.refs
-//   - a method set satisfies an interface contract in the package
+//   - a method set satisfies an interface contract in the package, counted
+//     from the file that converts to the interface
+//     (markContractMethodsForSurplus)
 //   - an exported type carries an unexported method out of the package, where
 //     an importer completes the satisfaction
 //   - a struct conversion writes fields pairwise, spelling none of them
@@ -84,7 +92,11 @@ type surplusBook struct {
 
 // surplusDeclaration is one strict finding.
 type surplusDeclaration struct {
-	msg   string
+	msg string
+	// to is the scope the fix states: the narrowest that admits every use
+	// of the entry, and for a type of every member it carries. It is read
+	// only when fixed.
+	to    scope.Scope
 	fixed bool
 	// settledBy is the reported type whose fix narrows this member too. The
 	// member is reported only when that type's finding is not, which is
@@ -110,7 +122,7 @@ type surplusState struct {
 	findings map[*target]string
 	fired    map[token.Pos]bool
 	gathered bool
-	reached  map[types.Object]bool
+	reached  map[types.Object]surplusReach
 	// blind records that this pass does not read every file, so that nothing
 	// above was computed and nothing may be concluded from it.
 	blind bool
@@ -143,28 +155,46 @@ func (c *collection) surplusJudged(pass *analysis.Pass) *surplusState {
 	return c.surplus
 }
 
-// reachesOutside reports whether t is reached from another namespace by any
-// path the rule counts, exportedness aside: another namespace spells it
-// (crossings, the boundary rule's own evidence), something reaches it without
-// spelling it, or a directive names it as text.
-// It is never asked of a blind state: a pass that does not read every file
-// cannot rule anything out, and every caller returns before asking.
-func (s *surplusState) reachesOutside(c *collection, t *target) bool {
+// surplusReach says from which kind of file something reaches a declaration
+// without spelling it.
+type surplusReach struct {
+	test, nonTest bool
+}
+
+// needs returns the narrowest scope that admits every use of t the rule
+// counts, exportedness aside: another namespace spells it (crossings, the
+// boundary rule's own evidence), something reaches it without spelling it,
+// or a directive names it as text, which counts as a use from a non-test
+// file. It is never asked of a blind state: a pass that does not read every
+// file cannot rule anything out, and every caller returns before asking.
+func (s *surplusState) needs(c *collection, t *target) scope.Scope {
 	if !s.gathered {
 		s.gathered = true
 		s.reached = c.surplusReached(s.pass)
 	}
-	return s.reached[t.obj] || c.linknamed(s.pass)[t.obj.Name()] || len(c.crossings(t)) > 0
+	var uses []scope.Use
+	for _, r := range c.crossings(t) {
+		uses = append(uses, useOf(t, r))
+	}
+	reach := s.reached[t.obj]
+	if reach.test {
+		uses = append(uses, scope.Use{Test: true})
+	}
+	if reach.nonTest || c.linknamed(s.pass)[t.obj.Name()] {
+		uses = append(uses, scope.Use{})
+	}
+	return t.narrowest(uses...)
 }
 
-// computeSurplus judges every //declscope:shared directive in the package.
+// computeSurplus judges every //declscope:shared and //declscope:shared(test)
+// directive in the package.
 //
 // A directive is judged per physical comment, never per declaration: a block's
 // directive reaches every spec and a type's reaches its fields, and the advice
-// is to delete the comment, which is only safe when nothing that takes its
-// scope from it is reached. A declaration that states its own scope does not
-// depend on an outer directive, so it neither keeps that directive alive nor
-// is reported under it.
+// is to delete the comment, or to narrow it, which is only safe when nothing
+// that takes its scope from it needs it. A declaration that states its own
+// scope does not depend on an outer directive, so it neither keeps that
+// directive alive nor is reported under it.
 func (c *collection) computeSurplus(pass *analysis.Pass) *surplusState {
 	s := &surplusState{pass: pass, findings: make(map[*target]string), fired: make(map[token.Pos]bool)}
 	if !c.surplusSeesEveryFile(pass) {
@@ -174,39 +204,108 @@ func (c *collection) computeSurplus(pass *analysis.Pass) *surplusState {
 
 	groups := make(map[token.Pos][]*target)
 	for _, t := range c.targets {
-		if t.boundBy.HasScope && t.boundBy.Scope == scope.Shared {
+		if t.boundBy.HasScope && t.boundBy.Scope != scope.Private {
 			groups[t.boundBy.ScopePos] = append(groups[t.boundBy.ScopePos], t)
 		}
 	}
+	leaving := c.surplusLeaving(s)
 	for pos, group := range groups {
-		// An exported name is reached by every importer, which no
-		// single-package analysis can see, so it keeps its directive and
-		// everything sharing the comment.
-		if slices.ContainsFunc(group, func(t *target) bool { return isExported(t.obj.Name()) || s.reachesOutside(c, t) }) {
+		stated := group[0].boundBy.Scope
+		need := scope.Private
+		var kept []*target
+		for _, t := range group {
+			// An exported name is reached by every importer, which no
+			// single-package analysis can see, so it keeps a shared directive
+			// and everything sharing the comment. shared(test) admits no
+			// importer, so exportedness keeps nothing there.
+			if stated == scope.Shared && isExported(t.obj.Name()) {
+				need, kept = scope.Shared, group
+				break
+			}
+			if leaving[t] {
+				continue
+			}
+			kept = append(kept, t)
+			need = max(need, s.needs(c, t))
+		}
+		if need >= stated || len(kept) == 0 {
 			continue
 		}
 		s.fired[pos] = true
 		// The finding is keyed to the first declaration in source order, which
 		// is c.targets order, so the report and the baseline name the same one.
-		rep := group[0]
-		s.findings[rep] = surplusMessage(rep, group)
+		rep := kept[0]
+		s.findings[rep] = surplusMessage(rep, kept, need)
 	}
 	return s
 }
 
+// surplusLeaving is every declaration that does not keep the enclosing
+// directive it takes its scope from: one used outside the tests under an
+// enclosing shared(test) violates it, and the boundary fix moves it, and
+// what moves with it, off that directive (findingMovedOffSharedTest). That holds
+// whether or not the fix is offered, so the judgment is the same before and
+// after it.
+func (c *collection) surplusLeaving(s *surplusState) map[*target]bool {
+	return c.findingMovedOffSharedTest(func(t *target) bool { return s.needs(c, t) > scope.SharedTest })
+}
+
+// surplusStrandsMember reports whether widening typ to shared would
+// leave a member that takes its scope through typ wider than its uses need,
+// which surplus strict would then report: an unexported member used from
+// another namespace, if at all, only by tests, that no strict fix of this
+// run moves off typ. A pass blind to some file reports nothing under
+// strict, so nothing is left wider there than strict would report.
+//
+//declscope:shared // finding.go withholds a boundary fix on typ over it
+func (c *collection) surplusStrandsMember(pass *analysis.Pass, opts Options, typ *target) bool {
+	s := c.surplusJudged(pass)
+	for _, m := range c.targets {
+		if !m.contained || m.ownerObj != typ.obj || m.boundAt == boundAtDecl || isExported(m.obj.Name()) {
+			continue
+		}
+		if s.blind || s.needs(c, m) == scope.Shared {
+			continue
+		}
+		if _, _, _, ok := c.checkSurplusDeclaration(pass, opts, m); ok && c.surplusDeclarations[m].fixed {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // surplusMessage words one finding. The wording claims only what the analysis
-// did: it saw no use, which is weaker than "unused" — a use it cannot see is
-// exactly what the checks above could not rule out.
-func surplusMessage(rep *target, group []*target) string {
-	directive := scope.Shared.Directive()
+// did: it saw no use, or none outside a test file, which is weaker than
+// "unused" — a use it cannot see is exactly what the checks above could not
+// rule out.
+func surplusMessage(rep *target, group []*target, need scope.Scope) string {
+	directive := rep.boundBy.Scope.Directive()
+	why := surplusReason(need)
 	if rep.boundAt == boundAtFile {
-		return "the file's " + directive + ": no use from another namespace is visible to declscope"
+		return "the file's " + directive + ": " + why
 	}
 	names := make([]string, 0, len(group))
 	for _, t := range group {
 		names = append(names, t.name())
 	}
-	return directive + " on " + strings.Join(names, ", ") + ": no use from another namespace is visible to declscope"
+	return directive + " on " + strings.Join(names, ", ") + ": " + why
+}
+
+// surplusReason says why a scope is wider than its uses need, from the
+// narrowest scope that admits them.
+func surplusReason(need scope.Scope) string {
+	switch need {
+	case scope.Private:
+		return "no use from another namespace is visible to declscope"
+	case scope.SharedTest:
+		return "every use from another namespace visible to declscope is in a test file, which " +
+			scope.SharedTest.Directive() + " admits"
+	case scope.Shared:
+		return "a use from another namespace outside a test file is visible to declscope"
+	default:
+		return "unknown scope"
+	}
 }
 
 // surplusSeesEveryFile reports whether this pass reads every reference site the
@@ -262,19 +361,135 @@ func (c *collection) surplusSeesAllButExcluded(pass *analysis.Pass) bool {
 }
 
 // surplusReached collects every declaration reached by a path that spells no
-// name, so that the index of references cannot hold it.
-func (c *collection) surplusReached(pass *analysis.Pass) map[types.Object]bool {
-	reached := make(map[types.Object]bool)
+// name, so that the index of references cannot hold it, with the kind of
+// file each reach is from.
+func (c *collection) surplusReached(pass *analysis.Pass) map[types.Object]surplusReach {
+	reached := make(map[types.Object]surplusReach)
+	mark := func(obj types.Object, test bool) {
+		r := reached[obj]
+		if test {
+			r.test = true
+		} else {
+			r.nonTest = true
+		}
+		reached[obj] = r
+	}
+	tracked := c.surplusTrackedMethodNames()
+	satisfied := make(map[types.Object]bool)
 	interfaces, satisfiers := contractTypesForSurplus(pass)
-	markContractMethodsForSurplus(pass, reached, c.surplusTrackedMethodNames(), interfaces, satisfiers)
-	markCarriedMethodsForSurplus(pass, reached)
-	c.markConvertedFieldsForSurplus(pass, reached)
+	markContractMethodsForSurplus(pass, satisfied, tracked, interfaces, satisfiers)
+	holdsTests := slices.ContainsFunc(pass.Files, func(f *ast.File) bool {
+		return strings.HasSuffix(pass.Fset.PositionFor(f.Pos(), false).Filename, "_test.go")
+	})
+	if !holdsTests {
+		for m := range satisfied {
+			mark(m, false)
+		}
+	} else if len(satisfied) > 0 {
+		// A satisfaction is placed by where the conversion is written. The
+		// types each kind of file mentions are tested apart: a method the
+		// types of non-test files satisfy is reached from one, and one only
+		// the types of test files satisfy is reached from a test. One
+		// neither side satisfies alone pairs an interface and a type
+		// mentioned by different kinds of file, or a type only declared, and
+		// counts as reached from a non-test file.
+		byTest := map[bool]map[types.Object]bool{}
+		for _, test := range []bool{false, true} {
+			byTest[test] = make(map[types.Object]bool)
+			interfaces, satisfiers := contractTypesMentionedForSurplus(pass, test)
+			markContractMethodsForSurplus(pass, byTest[test], tracked, interfaces, satisfiers)
+		}
+		for m := range satisfied {
+			mark(m, !byTest[false][m] && byTest[true][m])
+		}
+	}
+	carried := make(map[types.Object]bool)
+	markCarriedMethodsForSurplus(pass, carried)
+	for m := range carried {
+		mark(m, false)
+	}
+	c.markConvertedFieldsForSurplus(pass, mark)
 	// A field an unkeyed literal may write, through a type set that had to
-	// be guessed, is reached too.
-	for f := range c.unkeyedGuessed {
-		reached[f] = true
+	// be guessed, is reached too, from where the literal is.
+	for f, guesses := range c.unkeyedGuessed {
+		for _, r := range guesses {
+			mark(f, r.file.isTest())
+		}
 	}
 	return reached
+}
+
+// contractTypesMentionedForSurplus gathers the interfaces and the possible
+// satisfiers that the files of one kind mention, test files or the others,
+// to place a satisfaction contractTypesForSurplus found.
+//
+// A conversion to an interface names it, or names something whose type
+// mentions it, where the conversion is written, and so the type converted.
+// So each kind of file contributes the type of every value it writes, every
+// interface it writes as a type, and the instances it writes with their type
+// arguments and their constraints. The type a declaration declares is left
+// out: an interface is not converted to where it is declared.
+func contractTypesMentionedForSurplus(pass *analysis.Pass, test bool) (interfaces []*types.Interface, satisfiers []types.Type) {
+	ofKind := func(pos token.Pos) bool {
+		return strings.HasSuffix(pass.Fset.PositionFor(pos, false).Filename, "_test.go") == test
+	}
+	declared := make(map[ast.Expr]bool)
+	for _, f := range pass.Files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if spec, ok := n.(*ast.TypeSpec); ok {
+				declared[spec.Type] = true
+			}
+			return true
+		})
+	}
+	seen := make(map[types.Type]bool)
+	add := func(t types.Type) {
+		if t == nil || seen[t] {
+			return
+		}
+		seen[t] = true
+		satisfiers = append(satisfiers, t)
+		if i, ok := t.Underlying().(*types.Interface); ok {
+			interfaces = append(interfaces, i)
+		}
+	}
+	for expr, tv := range pass.TypesInfo.Types {
+		if declared[expr] || !ofKind(expr.Pos()) {
+			continue
+		}
+		// A conversion converts a value, so a type is a satisfier only where
+		// a value of it is written. A type written as a type, a receiver or
+		// a parameter, is one only as an interface converted to.
+		if tv.IsType() {
+			if i, ok := tv.Type.Underlying().(*types.Interface); ok {
+				interfaces = append(interfaces, i)
+			}
+			continue
+		}
+		add(tv.Type)
+	}
+	for ident, inst := range pass.TypesInfo.Instances {
+		if !ofKind(ident.Pos()) {
+			continue
+		}
+		add(inst.Type)
+		for t := range inst.TypeArgs.Types() {
+			add(t)
+		}
+		var params *types.TypeParamList
+		switch obj := pass.TypesInfo.Uses[ident].(type) {
+		case *types.Func:
+			params = obj.Signature().TypeParams()
+		case *types.TypeName:
+			if named, ok := types.Unalias(obj.Type()).(*types.Named); ok {
+				params = named.TypeParams()
+			}
+		}
+		for tp := range params.TypeParams() {
+			add(tp.Constraint())
+		}
+	}
+	return interfaces, satisfiers
 }
 
 // contractTypesForSurplus gathers the interfaces of the package and every type that
@@ -478,7 +693,7 @@ func markCarriedMethodsForSurplus(pass *analysis.Pass, reached map[types.Object]
 // either type's fields may be the ones another namespace declared. An
 // instantiated generic struct holds the instantiated fields, which origin maps
 // back to the declared ones byObj is keyed by.
-func (c *collection) markConvertedFieldsForSurplus(pass *analysis.Pass, reached map[types.Object]bool) {
+func (c *collection) markConvertedFieldsForSurplus(pass *analysis.Pass, reach func(obj types.Object, test bool)) {
 	mark := func(t types.Type, fi *fileInfo) {
 		// (*snapshot)(&user) converts between pointers to the two struct
 		// types, and pairs their fields the same way. So does P(&user) with
@@ -490,7 +705,7 @@ func (c *collection) markConvertedFieldsForSurplus(pass *analysis.Pass, reached 
 				f := origin(field)
 				target, tracked := c.byObj[f]
 				if tracked && target.file.key() != fi.key() {
-					reached[f] = true
+					reach(f, fi.isTest())
 				}
 			}
 		}
@@ -540,15 +755,16 @@ func (c *collection) checkSurplusDeclaration(pass *analysis.Pass, opts Options, 
 		return f.msg, nil, f.settledBy, true
 	}
 	fix := analysis.SuggestedFix{
-		Message:   fmt.Sprintf("add %s to %s", scope.Private.Directive(), t.name()),
-		TextEdits: []analysis.TextEdit{c.directiveInsertion(pass, t, scope.Private, t.doc)},
+		Message:   fmt.Sprintf("add %s to %s", f.to.Directive(), t.name()),
+		TextEdits: []analysis.TextEdit{c.directiveInsertion(pass, t, f.to, t.doc)},
 	}
 	return f.msg, &fix, f.settledBy, true
 }
 
-// surplusEnclosed reports whether t takes shared scope from a directive it
-// did not write itself — its type's, its block's, or its file's — and would be
-// private without it, under the configuration in force.
+// surplusEnclosed reports whether t takes a scope wider than
+// defaults.unexported, shared or shared(test), from a directive it did not
+// write itself — its type's, its block's, or its file's — under the
+// configuration in force.
 //
 // Four things each settle it the other way, and none of them is an enclosing
 // directive's doing:
@@ -559,7 +775,8 @@ func (c *collection) checkSurplusDeclaration(pass *analysis.Pass, opts Options, 
 //   - A declaration whose scope comes from defaults.unexported took no
 //     directive.
 //   - Under defaults.unexported: shared it would be shared with no
-//     directive at all, so the directive widened nothing.
+//     directive at all, so the directive widened nothing. A shared(test)
+//     there narrows, and narrowing is not this rule's to judge.
 //
 // The last one reads the configuration, which the unused rule's binding
 // test under loose deliberately does not. The two questions differ. That test
@@ -567,15 +784,14 @@ func (c *collection) checkSurplusDeclaration(pass *analysis.Pass, opts Options, 
 // comment outlives any one of them. This one asks whether the
 // directive is what widened the declaration today. The fix binds under every
 // configuration regardless: the enclosing directive fixes the scope the
-// declaration would otherwise take, so //declscope:private under it differs.
+// declaration would otherwise take, so a narrower directive under it differs.
 func surplusEnclosed(opts Options, t *target) bool {
-	if isExported(t.obj.Name()) || t.scope != scope.Shared || opts.Unexported != scope.Private {
+	if isExported(t.obj.Name()) || t.scope <= opts.Unexported {
 		return false
 	}
-	// Shared scope on an unexported name under a private default came from
-	// a directive, so the level is never the default here.
-	return t.boundAt == boundAtContainer || t.boundAt == boundAtFile ||
-		t.boundAt == boundAtDecl && t.fromBlock
+	// A scope wider than the default on an unexported name came from a
+	// directive, so the level is never the default here.
+	return t.enclosed()
 }
 
 // computeSurplusDeclarations judges each declaration under a directive that is
@@ -601,51 +817,81 @@ func (c *collection) computeSurplusDeclarations(pass *analysis.Pass, opts Option
 	if s.blind {
 		return out
 	}
-	wide := func(t *target) bool {
-		return surplusEnclosed(opts, t) && !s.fired[t.boundBy.ScopePos] &&
-			!s.reachesOutside(c, t) && !t.namedByToolchain(pass.Pkg)
-	}
-
 	inheriting := make(map[types.Object][]*target)
 	for _, t := range c.targets {
 		if t.contained && t.boundAt != boundAtDecl {
 			inheriting[t.ownerObj] = append(inheriting[t.ownerObj], t)
 		}
 	}
-	carriesOnlyQuiet := func(t *target) bool {
-		return t.kind != kindType || !slices.ContainsFunc(inheriting[t.obj], func(m *target) bool {
-			return isExported(m.obj.Name()) || s.reachesOutside(c, m)
-		})
+	// A declaration the boundary fix moves off its enclosing shared(test)
+	// is judged by none of it: not on its own, and not with its type.
+	leaving := c.surplusLeaving(s)
+	// need is the narrowest scope that admits every use of t, and for a type
+	// every use of each member that takes its scope through it: narrowing
+	// the type narrows them too. An exported member is shared by its
+	// exportedness, which the type's scope must not narrow.
+	need := func(t *target) scope.Scope {
+		n := s.needs(c, t)
+		if t.kind != kindType {
+			return n
+		}
+		for _, m := range inheriting[t.obj] {
+			if leaving[m] {
+				continue
+			}
+			if isExported(m.obj.Name()) {
+				return scope.Shared
+			}
+			n = max(n, s.needs(c, m))
+		}
+		return n
+	}
+	wide := func(t *target) bool {
+		return surplusEnclosed(opts, t) && !leaving[t] && !s.fired[t.boundBy.ScopePos] &&
+			need(t) < t.scope && !t.namedByToolchain(pass.Pkg)
 	}
 
-	reported := make(map[*target]bool)
+	// An entry is reported when every name in it is, and its fix states the
+	// narrowest scope that admits every use of each name: one directive
+	// above the line reaches them all.
+	to := make(map[*target]scope.Scope)
 	var groups [][]*target
 	for _, names := range surplusEntries(c.targets) {
-		if slices.ContainsFunc(names, func(t *target) bool { return !wide(t) || !carriesOnlyQuiet(t) }) {
+		if slices.ContainsFunc(names, func(t *target) bool { return !wide(t) }) {
 			continue
 		}
 		groups = append(groups, names)
+		entry := scope.Private
 		for _, t := range names {
-			reported[t] = true
+			entry = max(entry, need(t))
+		}
+		for _, t := range names {
+			to[t] = entry
 		}
 	}
 
-	// Members of a reported type are settled by its fix, and join what the
-	// run narrows. They stay findings, marked with the type: a baseline that
-	// absorbs the type's finding offers no fix to settle them, and a member
-	// added since must then be reported in its own right.
-	narrowed := make(map[*target]bool)
+	// Members of a reported type that its fix gives the scope they need are
+	// settled by it, and join what the run moves. They stay findings, marked
+	// with the type: a baseline that absorbs the type's finding offers no fix
+	// to settle them, and a member added since must then be reported in its
+	// own right. A member that needs less than the type's new scope keeps its
+	// own fix, which narrows it beneath the type.
+	moved := c.boundaryFindingEnclosedWidenings(opts)
 	settledBy := make(map[*target]*target)
 	for _, names := range groups {
 		for _, t := range names {
-			narrowed[t] = true
+			moved[t] = to[t]
 			for _, m := range inheriting[t.obj] {
-				narrowed[m] = true
+				if _, own := to[m]; !own {
+					moved[m] = to[t]
+				}
 			}
 		}
-		if owner, ok := c.byObj[names[0].ownerObj]; ok && names[0].contained && reported[owner] {
-			for _, t := range names {
-				settledBy[t] = owner
+		if owner, ok := c.byObj[names[0].ownerObj]; ok && names[0].contained {
+			if ownerTo, reported := to[owner]; reported && ownerTo == to[names[0]] {
+				for _, t := range names {
+					settledBy[t] = owner
+				}
 			}
 		}
 	}
@@ -668,7 +914,7 @@ func (c *collection) computeSurplusDeclarations(pass *analysis.Pass, opts Option
 			continue
 		}
 		boundBefore[t.boundBy.ScopePos] = true
-		if !narrowed[t] {
+		if _, isMoved := moved[t]; !isMoved {
 			boundAfter[t.boundBy.ScopePos] = true
 		}
 	}
@@ -676,39 +922,46 @@ func (c *collection) computeSurplusDeclarations(pass *analysis.Pass, opts Option
 	for _, names := range groups {
 		pos := names[0].boundBy.ScopePos
 		if _, seen := reworded[pos]; !seen && !boundBefore[pos] {
-			reworded[pos] = c.rewordedAtScopeSite(opts, names[0].boundBy, narrowed)
+			reworded[pos] = c.rewordedAtScopeSite(opts, names[0].boundBy, moved)
 		}
 		fixed := boundAfter[pos] || !boundBefore[pos] && !reworded[pos]
 		// Narrowing a type also decides what its members' own directives
-		// bind. A member's //declscope:private binds only while the type is
-		// shared, so the narrowed type would leave it binding nothing, and the
-		// unused rule would report what -fix had just made redundant. The
-		// directive records the author's decision, so the fix is withheld
-		// rather than deleting it, and the report stays.
-		if names[0].kind == kindType && c.unboundAtScopeSite(opts, names[0], scope.Private) {
+		// bind. A member's directive naming the type's new scope binds only
+		// while the type is wider, so the narrowed type would leave it
+		// binding nothing, and the unused rule would report what -fix had
+		// just made redundant. The directive records the author's decision,
+		// so the fix is withheld rather than deleting it, and the report
+		// stays.
+		if names[0].kind == kindType && c.unboundAtScopeSite(opts, names[0], to[names[0]]) {
 			fixed = false
 		}
 		for i, t := range names {
-			out[t] = surplusDeclaration{msg: surplusDeclarationMessage(t), fixed: fixed && i == 0, settledBy: settledBy[t]}
+			out[t] = surplusDeclaration{msg: surplusDeclarationMessage(t, to[t]), to: to[t], fixed: fixed && i == 0, settledBy: settledBy[t]}
 		}
 	}
 	return out
 }
 
 // surplusDeclarationMessage names the level that supplied the scope, as the
-// boundary report does, and claims only what the analysis did: it saw no use.
-func surplusDeclarationMessage(t *target) string {
+// boundary report does, and claims only what the analysis did: it saw no use,
+// or none outside a test file.
+func surplusDeclarationMessage(t *target, need scope.Scope) string {
+	d := t.scope.Directive()
 	var from string
 	switch t.boundAt {
 	case boundAtFile:
-		from = "the file's " + scope.Shared.Directive()
+		from = "the file's " + d
 	case boundAtContainer:
-		from = scope.Shared.Directive() + " on " + t.owner
+		from = d + " on " + t.owner
 	default:
-		from = "the " + scope.Shared.Directive() + " on its block"
+		from = "the " + d + " on its block"
 	}
-	return fmt.Sprintf("%s %s takes shared scope from %s, but no use from another namespace is visible to declscope",
-		t.kind, t.name(), from)
+	if need == scope.Private {
+		return fmt.Sprintf("%s %s takes %s scope from %s, but no use from another namespace is visible to declscope",
+			t.kind, t.name(), t.scope, from)
+	}
+	return fmt.Sprintf("%s %s takes %s scope from %s, but %s",
+		t.kind, t.name(), t.scope, from, surplusReason(need))
 }
 
 // surplusNarrowedByTypeFix names the members a boundary fix on typ has to
@@ -728,8 +981,8 @@ func surplusDeclarationMessage(t *target) string {
 // is consulted without being marked used: nothing in this run is silenced by
 // it.
 //
-//declscope:shared // report.go's boundary fix on a type asks it
-func (c *collection) surplusNarrowedByTypeFix(pass *analysis.Pass, opts Options, typ *target) []*target {
+//declscope:shared // finding.go's boundary fix on a type asks it
+func (c *collection) surplusNarrowedByTypeFix(pass *analysis.Pass, opts Options, typ *target, to scope.Scope) []surplusNarrowing {
 	if !opts.Surplus.ReportsDeclarations() || opts.Unexported != scope.Private {
 		return nil
 	}
@@ -747,15 +1000,29 @@ func (c *collection) surplusNarrowedByTypeFix(pass *analysis.Pass, opts Options,
 	}
 	wide := func(t *target) bool {
 		return !isExported(t.obj.Name()) && t.boundAt == boundAtDefault &&
-			!s.reachesOutside(c, t) && !c.ignoreWouldSilence(t, rule.Surplus)
+			s.needs(c, t) < to && !c.ignoreWouldSilence(t, rule.Surplus)
 	}
-	var out []*target
+	var out []surplusNarrowing
 	for _, names := range surplusEntries(c.surplusMembers[typ.obj]) {
-		if !slices.ContainsFunc(names, func(t *target) bool { return !wide(t) }) {
-			out = append(out, names[0])
+		if slices.ContainsFunc(names, func(t *target) bool { return !wide(t) }) {
+			continue
 		}
+		entry := scope.Private
+		for _, t := range names {
+			entry = max(entry, s.needs(c, t))
+		}
+		out = append(out, surplusNarrowing{t: names[0], to: entry})
 	}
 	return out
+}
+
+// surplusNarrowing is one member a type's boundary fix narrows, and the
+// scope it states on it.
+type surplusNarrowing struct {
+	//declscope:shared // finding.go writes the directive above it
+	t *target
+	//declscope:shared // finding.go writes this scope
+	to scope.Scope
 }
 
 // surplusEntries groups targets by anchor, in the order each anchor is first
