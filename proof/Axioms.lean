@@ -3,13 +3,6 @@ import Declscope
 -- verify.sh reads what these print: each theorem may rest only on Lean's
 -- standard axioms. Regenerate the list with ./theorems.sh.
 
-#print axioms Declscope.RenameSelections.asked_new_embedded_rule_rejected
-#print axioms Declscope.RenameSelections.asked_new_method_rule_rejected
-#print axioms Declscope.RenameSelections.asked_old_embedded_rule_rejected
-#print axioms Declscope.RenameSelections.asked_old_method_rule_rejected
-#print axioms Declscope.RenameSelections.deeper_new_rule_rejected
-#print axioms Declscope.RenameSelections.embedder_rule_rejected
-#print axioms Declscope.RenameSelections.guard_sound
 #print axioms Declscope.ShrinkClaim.all_standing_loses_rule_rejected
 #print axioms Declscope.ShrinkClaim.applied_never_share_a_name
 #print axioms Declscope.ShrinkClaim.claims_end

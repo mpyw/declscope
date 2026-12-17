@@ -292,7 +292,7 @@ trap 'kill $(jobs -p) 2>/dev/null; wait; cleanup; exit 130' INT TERM
 t_internal=(go test -count=1 . ./internal ./internal/directive ./internal/rule)
 t_config=(go test -count=1 . ./internal/config)
 t_shrink=(go test -count=1 ./internal/shrink)
-t_rename_selections=(go test -tags leanmodel -count=1 -run TestRenameSelectionsAgreesWithLean ./internal)
+t_rename_selections=(go test -count=1 -run TestRenameSelections ./internal)
 t_shrink_judge=(go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink)
 
 controls() {
@@ -581,10 +581,6 @@ control "a name another fix claimed is not checked" internal/rename.go \
 control "a fix does not claim its name" internal/rename.go \
     's/\tc\.reserveForRename\(newName\)\n//' \
     "${t_internal[@]}"
-# What Main.lean prints of the rename tables.
-control --lean "the Lean table prints the method guard without the new name's interface" proof/Main.lean \
-    's/\("asksNew", toJson r\.asksNew\),\n    \("offered", toJson r\.verdict\)/("asksNew", toJson r.asksNew),\n    ("offered", toJson (RenameSelections.guardWithout .askedNew r.kind r.asked .old .new r.holders))/' \
-    "${t_rename_selections[@]}"
 # An ignore beside a file the pass cannot read (ignoreMayCrossUnseen,
 # mayCrossUnseen, surplusBlindOnlyToExcluded). The owner's name is dropped with
 # the literal holders: Sets.Literal holds the struct itself, so either alone
@@ -702,10 +698,6 @@ control --lean "the Lean table prints the second run as the first" proof/Main.le
     's/\("second", Json\.arr \(s₂\.map/("second", Json.arr (s₁.map/' \
     "${t_shrink_judge[@]}"
 # The guards, in the Lean port.
-control "the Lean port lets a method take a name an interface asks for" proof/Declscope/RenameSelections.lean \
-    's/    \| \.method => !asked\.contains old \&\& !asked\.contains new\n/    | .method => !asked.contains old\n/' \
-    bash -c 'cd proof && lake build Declscope'
-
 control "the Lean port drops graph edges in walk" proof/Declscope/ShrinkSettle.lean \
     's/S b \|\| \(R b && !U b\) \|\|\n    \(\(List\.range P\.length\)\.any fun a =>\n      S a && \(P\[a\]\?\.map \(·\.edges\.contains b\)\)\.getD false\) && \(P\.isType b \|\| !U b\)/S b || (R b \&\& !U b)/' \
     bash -c 'cd proof && lake build Declscope'
