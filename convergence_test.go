@@ -559,6 +559,30 @@ var convergenceCases = []convergenceCase{
 		},
 	},
 	{
+		// A type that takes shared(test) from its file is used outside the
+		// tests: its fix writes //declscope:shared and narrows its fields in
+		// the same edit, under the default strict surplus. A func under the
+		// same directive whose report is silenced keeps it bound.
+		name: "type under a file's shared(test) used outside the tests",
+		files: map[string]string{
+			"user.go": "//declscope:shared(test)\n\npackage x\n\ntype user struct {\n\tname int\n\ttag  int\n\tid   int\n}\n\n" +
+				"//declscope:ignore boundary\nfunc userHeld() int { return 1 }\n\nfunc userRun() int { return 2 }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return user{}.id + userHeld() + userRun() }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = user{}.tag }\n",
+		},
+	},
+	{
+		// The boundary fix moves userRow off the file's shared(test), which
+		// nothing else needs: surplus reports the directive before the fix,
+		// naming it, and the same report reads without it after.
+		name: "file's shared(test) needed only by a declaration the fix moves",
+		files: map[string]string{
+			"user.go":       "//declscope:shared(test)\n\npackage x\n\nfunc userRow() int { return 1 }\n\nfunc userHelper() int { return 2 }\n",
+			"order.go":      "package x\n\nfunc orderRun() int { return userRow() }\n\nvar _ = orderRun\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userRow() }\n",
+		},
+	},
+	{
 		// An interface conversion in a test file reaches the method without
 		// spelling it: surplus must count it as a use from a test file.
 		name:   "method reached through an interface conversion in a test file, under strict",
@@ -621,9 +645,15 @@ type convergenceDiagnostic struct {
 
 type convergenceDiagnostics []convergenceDiagnostic
 
+// has reports whether ds holds want. A surplus report that counted a
+// boundary fix of the run as applied names it, and reads without it once
+// applied, so the two spellings are one report.
 func (ds convergenceDiagnostics) has(want convergenceDiagnostic) bool {
+	const movedClause = ", once //declscope:shared is written on "
+	wantMsg, _, _ := strings.Cut(want.message, movedClause)
 	for _, d := range ds {
-		if d.category == want.category && d.message == want.message {
+		msg, _, _ := strings.Cut(d.message, movedClause)
+		if d.category == want.category && msg == wantMsg {
 			return true
 		}
 	}

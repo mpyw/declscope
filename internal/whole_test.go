@@ -488,7 +488,10 @@ func wholeVerifyFixSettles(t rapid.TB, dir, label string, files map[string]strin
 				if used[j] || b.file != d.file || b.category != d.category {
 					continue
 				}
-				if b.message == d.message || wholeNormalizeMessage(b.message, renames) == d.message {
+				// A surplus report that counted a boundary fix of the run
+				// as applied names it, and reads without it once applied.
+				pre, _, _ := strings.Cut(b.message, ", once //declscope:shared is written on ")
+				if b.message == d.message || pre == d.message || wholeNormalizeMessage(b.message, renames) == d.message {
 					used[j] = true
 					matched = true
 					break

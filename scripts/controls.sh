@@ -407,7 +407,7 @@ control "a pass that cannot read every file narrows" internal/surplus.go \
     's/\tif s\.blind \{\n\t\treturn nil\n\t\}\n\tif c\.surplusMembers == nil \{/\tif false \&\& s.blind {\n\t\treturn nil\n\t}\n\tif c.surplusMembers == nil {/' \
     "${t_internal[@]}"
 control "an exported member is narrowed" internal/surplus.go \
-    's/return !isExported\(t\.obj\.Name\(\)\) && t\.boundAt == boundAtDefault &&/return t.boundAt == boundAtDefault \&\&/' \
+    's/return !isExported\(t\.obj\.Name\(\)\) && t\.boundAt != boundAtDecl &&/return t.boundAt != boundAtDecl \&\&/' \
     "${t_internal[@]}"
 control "an ignore of surplus does not excuse a member" internal/surplus.go \
     's/s\.needs\(c, t\) < to && !c\.ignoreWouldSilence\(t, rule\.Surplus\)/s.needs(c, t) < to \&\& !c.ignoreWouldSilence(t, rule.Boundary)/' \
@@ -770,6 +770,18 @@ control "a spacing variant is accepted" internal/directive/directive.go \
     "${t_sharedtest[@]}"
 control "an interface conversion counts from where the type is declared" internal/surplus.go \
     's/\t\tif tv\.IsType\(\) \{\n\t\t\tif i, ok := tv\.Type\.Underlying\(\)\.\(\*types\.Interface\); ok \{\n\t\t\t\tinterfaces = append\(interfaces, i\)\n\t\t\t\}\n\t\t\tcontinue\n\t\t\}\n//' \
+    "${t_sharedtest[@]}"
+control "a type's fix under an enclosing shared(test) narrows no member" internal/surplus.go \
+    's/return !isExported\(t\.obj\.Name\(\)\) && t\.boundAt != boundAtDecl &&/return !isExported(t.obj.Name()) \&\& t.boundAt == boundAtDefault \&\&/' \
+    "${t_sharedtest[@]}"
+control "a silenced boundary report moves a declaration off shared(test)" internal/finding.go \
+    's/\t\tif c\.ignoreWouldSilence\(t, rule\.Boundary\) \|\| /\t\tif false \&\& c.ignoreWouldSilence(t, rule.Boundary) || /' \
+    "${t_sharedtest[@]}"
+control "surplus counts a declaration as leaving shared(test) whether or not a fix moves it" internal/surplus.go \
+    's/\tleaving := c\.surplusLeaving\(pass, opts\)\n\tfor pos, group := range groups \{/\tleaving := c.findingMovedOffSharedTest(func(t *target) bool { return s.needs(c, t) > scope.SharedTest })\n\tfor pos, group := range groups {/' \
+    "${t_sharedtest[@]}"
+control "the variant without the tests defers every fix under shared(test)" internal/finding.go \
+    's/\tif c\.unseen\(pass\)\.all && \(t\.kind == kindType \|\| t\.contained\) \{/\tif c.unseen(pass).all {/' \
     "${t_sharedtest[@]}"
 control "a declaration the boundary fix moves off shared(test) keeps it in surplus" internal/surplus.go \
     's/\t\t\tif leaving\[t\] \{\n\t\t\t\tcontinue\n/\t\t\tif false \&\& leaving[t] {\n\t\t\t\tcontinue\n/' \

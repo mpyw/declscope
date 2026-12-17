@@ -101,7 +101,7 @@ func surplusFindingsOf(t *testing.T, paths []string, guessed bool) int {
 		}
 		c.unkeyedGuessed[field] = append(c.unkeyedGuessed[field], ref{file: c.files[len(c.files)-1]})
 	}
-	s := c.computeSurplus(pass)
+	s := c.computeSurplus(pass, opts)
 	if s.blind {
 		t.Fatal("the pass is blind, so surplus judges nothing")
 	}

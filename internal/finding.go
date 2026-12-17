@@ -263,63 +263,78 @@ func (c *collection) boundaryFindingDefaultFix(pass *analysis.Pass, opts Options
 // shared(test) from its type, its block or its file, and that a non-test
 // file of another namespace uses, gets //declscope:shared written on it. That
 // states an exception to the enclosing directive, which stays the author's
-// decision for everything else it reaches.
-//
-// It is withheld where the exception would leave the enclosing directive
-// binding nothing, or reword its unused report: the unused rule would then
-// report what -fix had just made. Every such exception in the run is counted
-// together (boundaryFindingEnclosedWidenings), since each is decided against the
-// source before any of them.
-//
-// A type is withheld under surplus: strict when a member takes its scope
-// through it and is unexported. Widened, the type hands the member shared,
-// which strict would report as wider than it needs, a report the run did not
-// start with, and the pass that cannot read every file cannot tell which
-// members those are. So every variant withholds alike.
+// decision for everything else it reaches. boundaryFindingEnclosedOffers
+// decides which ones.
 func (c *collection) boundaryFindingEnclosedFixOffered(pass *analysis.Pass, opts Options, t *target) bool {
-	// Whether a type's fix is offered can turn on its members' uses from
-	// test files, and a member's fix is subsumed by its type's. A pass
-	// without the test files would decide both apart from the pass with
-	// them, and the driver applies what either offers. The test variant,
-	// which sees every file, decides alone.
-	if c.unseen(pass).all {
+	// A type's fix narrows its members in the same edit, and which ones
+	// turns on their uses from test files (surplusNarrowedByTypeFix); a
+	// member's fix is subsumed by its type's. The pass without the test
+	// files would offer a type's fix without the narrowing, and the driver
+	// applies what either variant offers. The test variant, which sees every
+	// file, decides those alone.
+	if c.unseen(pass).all && (t.kind == kindType || t.contained) {
 		return false
 	}
-	if t.kind == kindType {
-		if c.unboundAtScopeSite(opts, t, scope.Shared) {
-			return false
-		}
-		if opts.Surplus.ReportsDeclarations() && c.surplusStrandsMember(pass, opts, t) {
-			return false
-		}
-	}
-	moved := c.boundaryFindingEnclosedWidenings(opts)
-	boundBefore, boundAfter := false, false
-	for _, o := range c.targets {
-		if !o.decided || o.boundBy.ScopePos != t.boundBy.ScopePos {
-			continue
-		}
-		boundBefore = true
-		if _, ok := moved[o]; !ok {
-			boundAfter = true
-		}
-	}
-	if boundAfter {
-		return true
-	}
-	return !boundBefore && !c.rewordedAtScopeSite(opts, t.boundBy, moved)
+	return c.boundaryFindingEnclosedOffers(pass, opts)[t]
 }
 
-// boundaryFindingEnclosedWidenings is every declaration a boundary fix in this run
-// may widen to shared from an enclosing //declscope:shared(test), with the
-// names that share its line, since the directive is written above the line
-// and reaches each of them, and the members of a widened type that state no
-// scope of their own, which then take it from the type.
+// boundaryFindingEnclosedOffers is every declaration under an enclosing
+// shared(test) whose boundary fix is offered. It reads no test file, so each
+// variant computes the same set.
+//
+// A fix is not offered where its report is silenced by an ignore or the
+// baseline, since nothing then applies it, or where widening a type would
+// leave a member's own directive binding nothing. Nor is it offered where it
+// would leave the enclosing directive binding nothing, or reword its unused
+// report: the unused rule would then report what -fix had just made. Every
+// fix of the run under one directive is counted together, since each is
+// decided against the source before any of them.
+func (c *collection) boundaryFindingEnclosedOffers(pass *analysis.Pass, opts Options) map[*target]bool {
+	candidate := func(t *target) bool {
+		// boundaryFindingFix asks only of a declaration that takes
+		// shared(test) from an enclosing directive, and
+		// findingMovedOffSharedTest moves only those.
+		if t.scope != scope.SharedTest || !c.boundaryFindingFires(opts, t) {
+			return false
+		}
+		if c.ignoreWouldSilence(t, rule.Boundary) || opts.Baseline.Has(finding{rule: rule.Boundary, decl: t.name()}.key(pass, t)) {
+			return false
+		}
+		return t.kind != kindType || !c.unboundAtScopeSite(opts, t, scope.Shared)
+	}
+	moved := map[*target]scope.Scope{}
+	for t := range c.findingMovedOffSharedTest(candidate) {
+		moved[t] = scope.Shared
+	}
+	boundBefore, boundAfter := map[token.Pos]bool{}, map[token.Pos]bool{}
+	for _, o := range c.targets {
+		if !o.decided {
+			continue
+		}
+		boundBefore[o.boundBy.ScopePos] = true
+		if _, ok := moved[o]; !ok {
+			boundAfter[o.boundBy.ScopePos] = true
+		}
+	}
+	out := map[*target]bool{}
+	for _, t := range c.targets {
+		pos := t.boundBy.ScopePos
+		if candidate(t) && (boundAfter[pos] || !boundBefore[pos] && !c.rewordedAtScopeSite(opts, t.boundBy, moved)) {
+			out[t] = true
+		}
+	}
+	return out
+}
+
+// boundaryFindingEnclosedWidenings is every declaration a boundary fix in this
+// run widens to shared from an enclosing //declscope:shared(test), with what
+// moves with it (findingMovedOffSharedTest).
 //
 //declscope:shared // surplus.go counts them with what strict narrows under the same directive
-func (c *collection) boundaryFindingEnclosedWidenings(opts Options) map[*target]scope.Scope {
+func (c *collection) boundaryFindingEnclosedWidenings(pass *analysis.Pass, opts Options) map[*target]scope.Scope {
+	offers := c.boundaryFindingEnclosedOffers(pass, opts)
 	out := map[*target]scope.Scope{}
-	for t := range c.findingMovedOffSharedTest(func(t *target) bool { return c.boundaryFindingFires(opts, t) }) {
+	for t := range c.findingMovedOffSharedTest(func(t *target) bool { return offers[t] }) {
 		out[t] = scope.Shared
 	}
 	return out
@@ -331,8 +346,6 @@ func (c *collection) boundaryFindingEnclosedWidenings(opts Options) map[*target]
 // it did not write itself, and outgrown says it needs more. The directive
 // written above it reaches the names that share its line, and a type's
 // members that state no scope of their own then take it from the type.
-//
-//declscope:shared // surplus.go asks it with its own evidence of a use outside the tests
 func (c *collection) findingMovedOffSharedTest(outgrown func(*target) bool) map[*target]bool {
 	anchors := map[token.Pos]bool{}
 	for _, t := range c.targets {

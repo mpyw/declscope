@@ -107,12 +107,35 @@ func TestSharedTestNesting(t *testing.T) {
 	note := `card.go:17 boundary %s | field card.note is declared shared(test) by //declscope:shared(test) on card, but is used from namespace "order" outside its tests`
 	floor := `card.go:9 boundary %s | const cardFloor is declared shared(test) by //declscope:shared(test), but is used from namespace "order" outside its tests`
 	load := `user.go:13 boundary %s | func userLoad is declared shared(test) by the file's //declscope:shared(test), but is used from namespace "order" outside its tests`
-	// The variant without the tests defers the fix under an enclosing
-	// directive to the one that sees every file.
-	listed := func(fix string) []string {
-		return []string{fmt.Sprintf(note, fix), fmt.Sprintf(floor, fix), fmt.Sprintf(load, fix)}
+	// The variant without the tests defers a member's fix under an
+	// enclosing directive to the one that sees every file.
+	listed := func(memberFix string) []string {
+		return []string{fmt.Sprintf(note, memberFix), fmt.Sprintf(floor, "//declscope:shared"), fmt.Sprintf(load, "//declscope:shared")}
 	}
 	sharedTestCheck(t, "sharedtestnesting", listed("-"), listed("//declscope:shared"))
+}
+
+// TestSharedTestEnclosed pins the boundary fix on a type that takes
+// shared(test) from its file: it narrows the fields in the same edit, as it
+// does for a type the default left private. A silenced report moves nothing
+// off the file's directive, and a method reached only through a conversion
+// keeps the directive in use. A directive only a moved declaration needed is
+// reported before the fix, naming it.
+func TestSharedTestEnclosed(t *testing.T) {
+	itemRow := `item.go:8 boundary //declscope:shared | func itemRow is declared shared(test) by the file's //declscope:shared(test), but is used from namespace "order" outside its tests`
+	cardRun := `card.go:12 boundary //declscope:shared | func cardRun is declared shared(test) by the file's //declscope:shared(test), but is used from namespace "order" outside its tests`
+	id := `user.go:12 boundary - | field user.id is declared shared(test) by the file's //declscope:shared(test), but is used from namespace "order" outside its tests`
+	user := `user.go:9 boundary %s | type user is declared shared(test) by the file's //declscope:shared(test), but is used from namespace "order" outside its tests`
+	sharedTestCheck(t, "sharedtestenclosed",
+		[]string{cardRun, itemRow, id, fmt.Sprintf(user, "-")},
+		[]string{
+			cardRun,
+			"item.go:1 surplus - | the file's //declscope:shared(test): no use from another namespace is visible to declscope, once //declscope:shared is written on itemRow",
+			itemRow,
+			"shape.go:9 surplus //\n//declscope:private | type shapeSquare takes shared(test) scope from the file's //declscope:shared(test), but no use from another namespace is visible to declscope",
+			id,
+			fmt.Sprintf(user, "//declscope:shared //declscope:private //declscope:shared(test)"),
+		})
 }
 
 // TestSharedTestMembers pins member narrowing under a shared and a

@@ -196,9 +196,10 @@ func (c wholeSharedTestCell) expect(withTests bool) wholeSharedTestExpect {
 			} else {
 				out.boundary = scope.Shared
 			}
-		case c.enclosing() && s == scope.SharedTest && withTests:
+		case c.enclosing() && s == scope.SharedTest && (withTests || c.source != wholeSharedTestType):
 			// The sibling keeps the directive in use, so the exception is
-			// written. The variant without the tests defers it to this one.
+			// written. The variant without the tests defers a member's fix
+			// to this one, and offers any other.
 			out.boundary = scope.Shared
 		default:
 			out.boundary = 0

@@ -138,19 +138,20 @@ func (c *collection) checkSurplus(pass *analysis.Pass, opts Options, t *target) 
 	if !opts.Surplus.Reports() {
 		return token.NoPos, "", false
 	}
-	msg, ok := c.surplusJudged(pass).findings[t]
+	msg, ok := c.surplusJudged(pass, opts).findings[t]
 	if !ok {
 		return token.NoPos, "", false
 	}
 	return t.boundBy.ScopePos, msg, true
 }
 
-// surplusJudged computes the judgment once per pass. It reads no
-// configuration: the mode decides what is reported, never what is true, and
-// the strict half is built on this one whatever the mode.
-func (c *collection) surplusJudged(pass *analysis.Pass) *surplusState {
+// surplusJudged computes the judgment once per pass. It reads the
+// configuration only for what the boundary fixes of the run move
+// (surplusLeaving): the mode decides what is reported, never what is true,
+// and the strict half is built on this one whatever the mode.
+func (c *collection) surplusJudged(pass *analysis.Pass, opts Options) *surplusState {
 	if c.surplus == nil {
-		c.surplus = c.computeSurplus(pass)
+		c.surplus = c.computeSurplus(pass, opts)
 	}
 	return c.surplus
 }
@@ -195,7 +196,7 @@ func (s *surplusState) needs(c *collection, t *target) scope.Scope {
 // that takes its scope from it needs it. A declaration that states its own
 // scope does not depend on an outer directive, so it neither keeps that
 // directive alive nor is reported under it.
-func (c *collection) computeSurplus(pass *analysis.Pass) *surplusState {
+func (c *collection) computeSurplus(pass *analysis.Pass, opts Options) *surplusState {
 	s := &surplusState{pass: pass, findings: make(map[*target]string), fired: make(map[token.Pos]bool)}
 	if !c.surplusSeesEveryFile(pass) {
 		s.blind = true
@@ -208,11 +209,11 @@ func (c *collection) computeSurplus(pass *analysis.Pass) *surplusState {
 			groups[t.boundBy.ScopePos] = append(groups[t.boundBy.ScopePos], t)
 		}
 	}
-	leaving := c.surplusLeaving(s)
+	leaving := c.surplusLeaving(pass, opts)
 	for pos, group := range groups {
 		stated := group[0].boundBy.Scope
 		need := scope.Private
-		var kept []*target
+		var kept, moved []*target
 		for _, t := range group {
 			// An exported name is reached by every importer, which no
 			// single-package analysis can see, so it keeps a shared directive
@@ -223,6 +224,10 @@ func (c *collection) computeSurplus(pass *analysis.Pass) *surplusState {
 				break
 			}
 			if leaving[t] {
+				// A member moves with its type, which is named instead.
+				if owner, ok := c.byObj[t.ownerObj]; !t.contained || !ok || !leaving[owner] {
+					moved = append(moved, t)
+				}
 				continue
 			}
 			kept = append(kept, t)
@@ -235,44 +240,44 @@ func (c *collection) computeSurplus(pass *analysis.Pass) *surplusState {
 		// The finding is keyed to the first declaration in source order, which
 		// is c.targets order, so the report and the baseline name the same one.
 		rep := kept[0]
-		s.findings[rep] = surplusMessage(rep, kept, need)
+		s.findings[rep] = surplusMessage(rep, kept, need) + surplusMovedClause(moved)
 	}
 	return s
 }
 
-// surplusLeaving is every declaration that does not keep the enclosing
-// directive it takes its scope from: one used outside the tests under an
-// enclosing shared(test) violates it, and the boundary fix moves it, and
-// what moves with it, off that directive (findingMovedOffSharedTest). That holds
-// whether or not the fix is offered, so the judgment is the same before and
-// after it.
-func (c *collection) surplusLeaving(s *surplusState) map[*target]bool {
-	return c.findingMovedOffSharedTest(func(t *target) bool { return s.needs(c, t) > scope.SharedTest })
+// surplusMovedClause says which boundary fixes of the run the judgment
+// counts as applied, when it counts any: the report exists before them
+// because it is true after them, and without this the message would deny the
+// uses the moved declarations still have. After the fixes the same report
+// reads without it.
+func surplusMovedClause(moved []*target) string {
+	if len(moved) == 0 {
+		return ""
+	}
+	on := fmt.Sprintf("%d declarations", len(moved))
+	if len(moved) <= 3 {
+		names := make([]string, 0, len(moved))
+		for _, t := range moved {
+			names = append(names, t.name())
+		}
+		on = strings.Join(names, ", ")
+	}
+	return ", once " + scope.Shared.Directive() + " is written on " + on
 }
 
-// surplusStrandsMember reports whether widening typ to shared would
-// leave a member that takes its scope through typ wider than its uses need,
-// which surplus strict would then report: an unexported member used from
-// another namespace, if at all, only by tests, that no strict fix of this
-// run moves off typ. A pass blind to some file reports nothing under
-// strict, so nothing is left wider there than strict would report.
-//
-//declscope:shared // finding.go withholds a boundary fix on typ over it
-func (c *collection) surplusStrandsMember(pass *analysis.Pass, opts Options, typ *target) bool {
-	s := c.surplusJudged(pass)
-	for _, m := range c.targets {
-		if !m.contained || m.ownerObj != typ.obj || m.boundAt == boundAtDecl || isExported(m.obj.Name()) {
-			continue
-		}
-		if s.blind || s.needs(c, m) == scope.Shared {
-			continue
-		}
-		if _, _, _, ok := c.checkSurplusDeclaration(pass, opts, m); ok && c.surplusDeclarations[m].fixed {
-			continue
-		}
-		return true
+// surplusLeaving is every declaration that does not keep the enclosing
+// directive it takes its scope from: a boundary fix of this run moves it,
+// and what moves with it, off that directive
+// (boundaryFindingEnclosedWidenings). Judging the directive without them
+// makes the judgment the same before and after the fix. A declaration whose
+// fix is not offered, or that boundary never reports, such as an interface
+// method reached only by a conversion, stays and counts.
+func (c *collection) surplusLeaving(pass *analysis.Pass, opts Options) map[*target]bool {
+	out := map[*target]bool{}
+	for t := range c.boundaryFindingEnclosedWidenings(pass, opts) {
+		out[t] = true
 	}
-	return false
+	return out
 }
 
 // surplusMessage words one finding. The wording claims only what the analysis
@@ -813,7 +818,7 @@ func surplusEnclosed(opts Options, t *target) bool {
 // reported again: the type's fix settles them.
 func (c *collection) computeSurplusDeclarations(pass *analysis.Pass, opts Options) map[*target]surplusDeclaration {
 	out := make(map[*target]surplusDeclaration)
-	s := c.surplusJudged(pass)
+	s := c.surplusJudged(pass, opts)
 	if s.blind {
 		return out
 	}
@@ -825,7 +830,7 @@ func (c *collection) computeSurplusDeclarations(pass *analysis.Pass, opts Option
 	}
 	// A declaration the boundary fix moves off its enclosing shared(test)
 	// is judged by none of it: not on its own, and not with its type.
-	leaving := c.surplusLeaving(s)
+	leaving := c.surplusLeaving(pass, opts)
 	// need is the narrowest scope that admits every use of t, and for a type
 	// every use of each member that takes its scope through it: narrowing
 	// the type narrows them too. An exported member is shared by its
@@ -876,7 +881,7 @@ func (c *collection) computeSurplusDeclarations(pass *analysis.Pass, opts Option
 	// to settle them, and a member added since must then be reported in its
 	// own right. A member that needs less than the type's new scope keeps its
 	// own fix, which narrows it beneath the type.
-	moved := c.boundaryFindingEnclosedWidenings(opts)
+	moved := c.boundaryFindingEnclosedWidenings(pass, opts)
 	settledBy := make(map[*target]*target)
 	for _, names := range groups {
 		for _, t := range names {
@@ -986,7 +991,7 @@ func (c *collection) surplusNarrowedByTypeFix(pass *analysis.Pass, opts Options,
 	if !opts.Surplus.ReportsDeclarations() || opts.Unexported != scope.Private {
 		return nil
 	}
-	s := c.surplusJudged(pass)
+	s := c.surplusJudged(pass, opts)
 	if s.blind {
 		return nil
 	}
@@ -999,7 +1004,7 @@ func (c *collection) surplusNarrowedByTypeFix(pass *analysis.Pass, opts Options,
 		}
 	}
 	wide := func(t *target) bool {
-		return !isExported(t.obj.Name()) && t.boundAt == boundAtDefault &&
+		return !isExported(t.obj.Name()) && t.boundAt != boundAtDecl &&
 			s.needs(c, t) < to && !c.ignoreWouldSilence(t, rule.Surplus)
 	}
 	var out []surplusNarrowing
