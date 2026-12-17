@@ -41,6 +41,8 @@ jobs:
         run: ./coverage.sh
         env:
           GOTESTFLAGS: -v -race
+          RAPID_CHECKS: "400"
+          RAPID_NOFAILFILE: "1"
 
       # OIDC rather than a CODECOV_TOKEN secret: the repository is public, so
       # there is nothing a token would protect that the run's own identity does

@@ -10,6 +10,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 export DECLSCOPE_LEAN_MODEL="$PWD/proof/.lake/build/bin/declscopemodel"
+# rapid writes .fail files under testdata/rapid/, shrinks for up to 30s on
+# failure, and picks a fresh random seed per run. Controls expect tests to fail,
+# must never write to the checkout, and must stay deterministic across runs.
+export RAPID_NOFAILFILE=1
+export RAPID_SHRINKTIME=0s
+export RAPID_SEED=1
 
 # DECLSCOPE_CONTROLS_SHARD=k/n runs only the controls whose place in this file
 # is k modulo n, counting from 1, so n runs, one per k, run each control

@@ -14,11 +14,12 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
-	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestStructuralTerms(t *testing.T) {
@@ -319,7 +320,7 @@ func TestUnionAsNorm(t *testing.T) {
 			return x != nil && (x.typ == nil || !x.disjoint(&term{false, typ}))
 		})
 	}
-	check := func(t *testing.T, xl, yl termlist) termlist {
+	check := func(t rapid.TB, xl, yl termlist) termlist {
 		t.Helper()
 		got, want := xl.union(yl), append(slices.Clone(xl), yl...).norm()
 		for _, p := range probes {
@@ -337,19 +338,76 @@ func TestUnionAsNorm(t *testing.T) {
 		}
 		return got
 	}
-	rng := rand.New(rand.NewPCG(1, 1))
-	pick := func() *term { return pool[rng.IntN(len(pool))] }
-	for range 20000 {
-		var xl termlist
-		for range rng.IntN(8) {
-			xl = check(t, xl, termlist{pick()})
+	// Test every normalized termlist (all 46 distinct sets across all 389
+	// element orderings/interleavings) against every single-term insertion from
+	// pool, exhaustively covering multi-term absorption and interleaved
+	// preservation (e.g. myInt | string | myInt2 | int ∪ ~int = ~int | string).
+	intTerm, tildeInt := pool[2], pool[3]
+	strTerm, tildeStr := pool[4], pool[5]
+	myIntTerm, myInt2Term, myStrTerm := pool[6], pool[7], pool[8]
+	intSets := []termlist{nil, {tildeInt}}
+	for mask := 1; mask < 1<<3; mask++ {
+		var s termlist
+		for i, tm := range []*term{intTerm, myIntTerm, myInt2Term} {
+			if mask&(1<<i) != 0 {
+				s = append(s, tm)
+			}
 		}
-		yl := make(termlist, rng.IntN(5))
-		for i := range yl {
-			yl[i] = pick()
-		}
-		check(t, xl, yl)
+		intSets = append(intSets, s)
 	}
+	strSets := []termlist{nil, {tildeStr}}
+	for mask := 1; mask < 1<<2; mask++ {
+		var s termlist
+		for i, tm := range []*term{strTerm, myStrTerm} {
+			if mask&(1<<i) != 0 {
+				s = append(s, tm)
+			}
+		}
+		strSets = append(strSets, s)
+	}
+	var permute func(termlist, int, func(termlist))
+	permute = func(xs termlist, start int, yield func(termlist)) {
+		if start == len(xs) {
+			yield(xs)
+			return
+		}
+		for i := start; i < len(xs); i++ {
+			xs[start], xs[i] = xs[i], xs[start]
+			permute(xs, start+1, yield)
+			xs[start], xs[i] = xs[i], xs[start]
+		}
+	}
+	exhaustiveStates := 0
+	checkState := func(xl termlist) {
+		exhaustiveStates++
+		for _, tm := range pool {
+			check(t, slices.Clone(xl), termlist{tm})
+		}
+	}
+	checkState(termlist{pool[1]}) // 𝓤
+	for _, is := range intSets {
+		for _, ss := range strSets {
+			base := append(slices.Clone(is), ss...)
+			permute(base, 0, checkState)
+		}
+	}
+	if exhaustiveStates != 389 {
+		t.Fatalf("checked %d normalized states, want 389", exhaustiveStates)
+	}
+
+	// Property-test arbitrary multi-term union sequences with rapid. Put
+	// concrete and named types first so rapid's small-index bias explores
+	// non-trivial intersections rather than collapsing immediately to nil or 𝓤.
+	rapidPool := []*term{myIntTerm, myInt2Term, intTerm, myStrTerm, strTerm, tildeInt, tildeStr, nil, pool[1]}
+	termGen := rapid.SampledFrom(rapidPool)
+	rapid.Check(t, func(rt *rapid.T) {
+		var xl termlist
+		for _, tm := range rapid.SliceOfN(termGen, 0, 7).Draw(rt, "steps") {
+			xl = check(rt, xl, termlist{tm})
+		}
+		yl := termlist(rapid.SliceOfN(termGen, 0, 4).Draw(rt, "yl"))
+		check(rt, xl, yl)
+	})
 	// norm keeps myInt, which the ~int after it covers.
 	if l := (termlist{pool[2], pool[6], pool[3]}).norm(); len(l) != 2 {
 		t.Errorf("norm(int | myInt | ~int) = %s, want two terms", termsName(l))

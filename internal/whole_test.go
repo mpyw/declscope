@@ -3,7 +3,8 @@
 //
 //   - TestWholeNamespaceCounts: collect.go's namespace counts match an
 //     independent computation from the generator, and namespacesWithTests is
-//     never smaller than namespaces.
+//     never smaller than namespaces. Deterministic cases pin empty files,
+//     import-only files, and test-only namespaces directly.
 //   - TestWholeFixSettles: -fix, applied as the driver merges every variant's
 //     fixes, leaves the package compiling, the second run nothing to fix, no
 //     unsettled default crossing off a type, no rule reporting more, no new
@@ -14,6 +15,10 @@
 //     a test file, renaming a file into its own namespace, adding a
 //     same-namespace use, and stating shared or private on an unstated
 //     declaration).
+//   - TestWholeGeneratorCoverage: pins the generator's shape, fix, and
+//     relation coverage floors over a deterministic 400-seed corpus so floors
+//     run reliably locally and in CI without flakiness under rapid's random
+//     seeds.
 //
 //declscope:core
 
@@ -28,30 +33,17 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
+	"pgregory.net/rapid"
 
 	"github.com/mpyw/declscope/internal/rule"
 	"github.com/mpyw/declscope/internal/scope"
 )
-
-// wholeSeeds returns how many generated packages a test runs: 32 under -short,
-// full in CI, or local otherwise.
-func wholeSeeds(local, full int) int {
-	if testing.Short() {
-		return 32
-	}
-	if os.Getenv("CI") != "" {
-		return full
-	}
-	return local
-}
 
 // wholeKey is a report as the relations compare it: where, and which rule.
 // The wording is left out, since it names the rename another fix may claim.
@@ -87,7 +79,7 @@ func wholeVariants(files map[string]string) [][]string {
 }
 
 // wholeRun runs the analyzer over one variant and returns what it reports.
-func wholeRun(t *testing.T, dir string, files map[string]string, variant []string, opts Options) []wholeDiag {
+func wholeRun(t rapid.TB, dir string, files map[string]string, variant []string, opts Options) []wholeDiag {
 	t.Helper()
 	pass := fixturePass(t, dir, files, variant)
 	var out []wholeDiag
@@ -164,12 +156,8 @@ func (d *wholeDecl) isForeignMethod() bool {
 // fail a generator that stopped writing a shape.
 type wholeTally map[string]int
 
-func (w wholeTally) floor(t *testing.T, seeds int, fullSeeds int, floors map[string]int) {
+func (w wholeTally) floor(t *testing.T, floors map[string]int) {
 	t.Helper()
-	if seeds < fullSeeds {
-		t.Logf("tally (%d seeds): %v", seeds, map[string]int(w))
-		return
-	}
 	for _, k := range slices.Sorted(maps.Keys(floors)) {
 		if w[k] < floors[k] {
 			t.Errorf("%s: %d, below the floor of %d", k, w[k], floors[k])
@@ -221,45 +209,74 @@ func (w wholeTally) shapes(p *wholePackage) {
 }
 
 func TestWholeNamespaceCounts(t *testing.T) {
-	const full = 400
-	seeds := wholeSeeds(full, full)
-	tally := wholeTally{}
-	for seed := range uint64(seeds) {
-		p := wholeGenerate(seed)
+	// Deterministic witnesses for collect.go's namespace counting: empty files
+	// are ignored, import-only files count, and test-only namespaces appear
+	// only in namespacesWithTests.
+	detCases := []struct {
+		name          string
+		files         map[string]string
+		variant       []string
+		wantNonTest   int
+		wantWithTests int
+	}{
+		{
+			name: "empty file not counted",
+			files: map[string]string{
+				"user.go":  "package p\n\nfunc load() {}\n",
+				"order.go": "package p\n",
+			},
+			variant:       []string{"user.go", "order.go"},
+			wantNonTest:   1,
+			wantWithTests: 1,
+		},
+		{
+			name: "import-only file counted",
+			files: map[string]string{
+				"user.go":  "package p\n\nfunc load() {}\n",
+				"order.go": "package p\n\nimport _ \"unsafe\"\n",
+			},
+			variant:       []string{"user.go", "order.go"},
+			wantNonTest:   2,
+			wantWithTests: 2,
+		},
+		{
+			name: "test-only namespace excluded from non-test count",
+			files: map[string]string{
+				"user.go":        "package p\n\nfunc load() {}\n",
+				"helper_test.go": "package p\n\nfunc helper() {}\n",
+			},
+			variant:       []string{"user.go", "helper_test.go"},
+			wantNonTest:   1,
+			wantWithTests: 2,
+		},
+	}
+	for _, tc := range detCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := build(fixturePass(t, t.TempDir(), tc.files, tc.variant), DefaultOptions())
+			if c.namespaces != tc.wantNonTest || c.namespacesWithTests != tc.wantWithTests {
+				t.Errorf("collect counts (%d, %d), want (%d, %d)",
+					c.namespaces, c.namespacesWithTests, tc.wantNonTest, tc.wantWithTests)
+			}
+		})
+	}
+
+	dir := t.TempDir()
+	pkgGen := wholePackageGen()
+	rapid.Check(t, func(rt *rapid.T) {
+		p := pkgGen.Draw(rt, "pkg")
 		files := p.render()
-		dir := t.TempDir()
-		tally.shapes(p)
 		for _, variant := range wholeVariants(files) {
 			nonTest, withTests := p.counts(variant)
-			c := build(fixturePass(t, dir, files, variant), p.opts)
+			c := build(fixturePass(rt, dir, files, variant), p.opts)
 			if c.namespaces != nonTest || c.namespacesWithTests != withTests {
-				t.Errorf("package %d, variant %v: collect counts %d and %d namespaces, the generator %d and %d",
-					seed, variant, c.namespaces, c.namespacesWithTests, nonTest, withTests)
+				rt.Errorf("variant %v: collect counts %d and %d namespaces, the generator %d and %d\n%s",
+					variant, c.namespaces, c.namespacesWithTests, nonTest, withTests, wholeDump(files))
 			}
 			if c.namespacesWithTests < c.namespaces {
-				t.Errorf("package %d, variant %v: %d namespaces with the test files, fewer than %d without",
-					seed, variant, c.namespacesWithTests, c.namespaces)
-			}
-			if withTests > nonTest {
-				tally["variants whose test files add a namespace"]++
-			}
-			if nonTest <= 1 && withTests > 1 {
-				tally["variants with one namespace but for the test files"]++
+				rt.Errorf("variant %v: %d namespaces with the test files, fewer than %d without\n%s",
+					variant, c.namespacesWithTests, c.namespaces, wholeDump(files))
 			}
 		}
-	}
-	tally.floor(t, seeds, full, map[string]int{
-		"packages with a file that declares nothing":         20,
-		"packages with a file that holds only an import":     20,
-		"packages with a namespace only test files declare":  40,
-		"packages with the core and its test file":           20,
-		"packages with a generated file":                     40,
-		"packages with a file in a stated namespace":         80,
-		"packages with a file-level scope directive":         40,
-		"packages with a namespace no name can start with":   100,
-		"packages with a foreign method":                     40,
-		"variants whose test files add a namespace":          40,
-		"variants with one namespace but for the test files": 10,
 	})
 }
 
@@ -362,9 +379,8 @@ func wholeNormalizeMessage(msg string, renames map[string]string) string {
 // and a second analyzer run across every variant. It returns the initial
 // diagnostics per variant and the files after -fix so deterministic cases can
 // also assert exact fixes and resulting directives.
-func wholeVerifyFixSettles(t *testing.T, label string, files map[string]string, opts Options, tally wholeTally) ([][]wholeDiag, map[string]string) {
+func wholeVerifyFixSettles(t rapid.TB, dir, label string, files map[string]string, opts Options, tally wholeTally) ([][]wholeDiag, map[string]string) {
 	t.Helper()
-	dir := t.TempDir()
 	variants := wholeVariants(files)
 	beforeByVariant := make([][]wholeDiag, len(variants))
 	var before []wholeDiag
@@ -394,11 +410,13 @@ func wholeVerifyFixSettles(t *testing.T, label string, files map[string]string, 
 	for _, d := range dropped {
 		t.Errorf("%s: the fix of %s overlaps another fix\n%s", label, d, wholeDump(files))
 	}
-	for category, n := range applied {
-		tally["fixes applied, "+category] += n
-	}
-	if len(applied) > 0 {
-		tally["packages -fix changes"]++
+	if tally != nil {
+		for category, n := range applied {
+			tally["fixes applied, "+category] += n
+		}
+		if len(applied) > 0 {
+			tally["packages -fix changes"]++
+		}
 	}
 	renames := map[string]string{}
 	for _, d := range before {
@@ -503,7 +521,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"user.go":  "package p\n\ntype widget struct {\n\tcount int\n\tunused int\n}\n",
 			"order.go": "package p\n\nvar _ = widget{}.count\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "#89", files, strictOpts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "#89", files, strictOpts, detTally)
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Boundary), "type widget"); !found || !fixed {
 			t.Errorf("widget boundary: found=%v fixed=%v, want true/true", found, fixed)
 		}
@@ -527,7 +545,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"user.go":  "package p\n\ntype widget struct {\n\t//declscope:shared\n\tcount int\n\tother int\n}\n",
 			"order.go": "package p\n\nvar _ = widget{}.other\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "#381", files, strictOpts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "#381", files, strictOpts, detTally)
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Boundary), "type widget"); !found || fixed {
 			t.Errorf("widget boundary: found=%v fixed=%v, want true/false (withheld over count's own shared)", found, fixed)
 		}
@@ -548,7 +566,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"user.go":  "//declscope:shared\n\npackage p\n\nfunc alive() int { return 1 }\n\nfunc quiet() int { return 2 }\n\ntype box struct {\n\t//declscope:private\n\tsecret int\n\tfield  int\n}\n",
 			"order.go": "package p\n\nvar _ = alive()\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "#410", files, strictOpts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "#410", files, strictOpts, detTally)
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Surplus), "type box"); !found || fixed {
 			t.Errorf("box surplus: found=%v fixed=%v, want true/false (withheld over secret's own private)", found, fixed)
 		}
@@ -570,7 +588,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"order.go":      "package p\n\nvar _ = MakeWidget().count\n",
 			"order_test.go": "package p\n\nvar _ widget\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "#421", files, strictOpts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "#421", files, strictOpts, detTally)
 		if len(before) != 2 {
 			t.Fatalf("expected 2 variants (ordinary + test), got %d", len(before))
 		}
@@ -599,7 +617,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"user.go":  "package p\n\ntype pair struct {\n\t//declscope:shared\n\tLabel int\n\t//declscope:private\n\thidden int\n}\n",
 			"order.go": "package p\n\nvar _ pair\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "#456", files, strictOpts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "#456", files, strictOpts, detTally)
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Boundary), "type pair"); !found || !fixed {
 			t.Errorf("pair boundary: found=%v fixed=%v, want true/true", found, fixed)
 		}
@@ -627,7 +645,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"user.go":  "package p\n\nfunc helper() {}\n\n//declscope:shared\n//declscope:ignore unused\ntype userBox struct {\n\t//declscope:shared\n\tx int\n}\n",
 			"order.go": "package p\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "ignored-outer-shared", files, opts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "ignored-outer-shared", files, opts, detTally)
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Unused), "userBox.x"); !found || fixed {
 			t.Errorf("userBox.x unused: found=%v fixed=%v, want true/false (outer shared survives via ignore unused)", found, fixed)
 		}
@@ -648,7 +666,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"user.go":  "//declscope:shared\n\npackage p\n\n//declscope:shared\n//declscope:private\n//declscope:ignore directive\nfunc Helper() {}\n",
 			"order.go": "package p\n\nvar _ = Helper\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "conflicting-inner-scope", files, strictOpts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "conflicting-inner-scope", files, strictOpts, detTally)
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Unused), "file-level //declscope:shared"); !found || !fixed {
 			t.Errorf("file unused shared: found=%v fixed=%v, want true/true", found, fixed)
 		}
@@ -666,7 +684,7 @@ func TestWholeFixSettles(t *testing.T) {
 			"user.go":  "//declscope:shared\n\npackage p\n\n//declscope:shared\n//declscope:shared\ntype (\n\t//declscope:shared\n\tBox struct {\n\t\tcount int\n\t}\n)\n",
 			"order.go": "package p\n",
 		}
-		before, after := wholeVerifyFixSettles(t, "duplicate-outer-block-surplus", files, strictOpts, detTally)
+		before, after := wholeVerifyFixSettles(t, t.TempDir(), "duplicate-outer-block-surplus", files, strictOpts, detTally)
 		if found, fixed := findDiag(before[0], "user.go", string(rule.Surplus), "Box.count"); !found || fixed {
 			t.Errorf("Box.count surplus: found=%v fixed=%v, want true/false (surviving outer block would be reworded)", found, fixed)
 		}
@@ -675,139 +693,237 @@ func TestWholeFixSettles(t *testing.T) {
 		}
 	})
 
-	const full = 400
-	seeds := wholeSeeds(full, full)
-	tally := wholeTally{}
-	for seed := range uint64(seeds) {
-		p := wholeGenerate(seed)
-		wholeVerifyFixSettles(t, fmt.Sprintf("package %d", seed), p.render(), p.opts, tally)
-	}
-	tally.floor(t, seeds, full, map[string]int{
-		"packages -fix changes":   150,
-		"fixes applied, boundary": 150,
-		"fixes applied, qualify":  50,
-		"fixes applied, surplus":  10,
-		"fixes applied, unused":   20,
+	dir := t.TempDir()
+	pkgGen := wholePackageGen()
+	rapid.Check(t, func(rt *rapid.T) {
+		p := pkgGen.Draw(rt, "pkg")
+		wholeVerifyFixSettles(rt, dir, "rapid", p.render(), p.opts, nil)
 	})
 }
 
-func TestWholeRelations(t *testing.T) {
-	const full = 400
-	seeds := wholeSeeds(100, full)
-	tally := wholeTally{}
-	for seed := range uint64(seeds) {
-		p := wholeGenerate(seed)
-		dir := t.TempDir()
-		run := func() (map[string]string, [][]wholeDiag) {
-			files := p.render()
-			var out [][]wholeDiag
-			for _, variant := range wholeVariants(files) {
-				out = append(out, wholeRun(t, dir, files, variant, p.opts))
-			}
-			return files, out
+// wholeCheckRelations verifies the four metamorphic invariants on p using the
+// selected rename target, same-namespace use, and unstated declarations.
+func wholeCheckRelations(
+	t rapid.TB,
+	dir string,
+	p *wholePackage,
+	renameFile *wholeFile,
+	sameUse *wholeFileDecl,
+	unstated []*wholeDecl,
+	tally wholeTally,
+) {
+	t.Helper()
+	run := func() (map[string]string, [][]wholeDiag) {
+		files := p.render()
+		var out [][]wholeDiag
+		for _, variant := range wholeVariants(files) {
+			out = append(out, wholeRun(t, dir, files, variant, p.opts))
 		}
-		files, base := run()
-		fail := func(relation string, got, want map[wholeKey]bool) {
-			t.Errorf("package %d: %s: got %v, want %v\n%s", seed, relation,
-				slices.Sorted(wholeKeyList(got)), slices.Sorted(wholeKeyList(want)), wholeDump(files))
-		}
-		r := wholeRelations{p: p, seed: seed}
+		return files, out
+	}
+	files, base := run()
+	fail := func(relation string, got, want map[wholeKey]bool) {
+		t.Errorf("%s: got %v, want %v\n%s", relation,
+			slices.Sorted(wholeKeyList(got)), slices.Sorted(wholeKeyList(want)), wholeDump(files))
+	}
+	r := wholeRelations{p: p}
 
-		// Adding a test file changes no naming report on a non-test
-		// declaration, and one that uses nothing changes no boundary report.
-		extra := &wholeFile{name: "zzextra_test.go", ns: wholeExtra, test: true}
-		extra.decls = []*wholeDecl{
-			{kind: wholeTest, name: "TestZzextra", exported: true, slot: "doc", file: extra},
-			{kind: wholeVar, name: "seed", slot: "doc", file: extra},
-		}
-		p.files = append(p.files, extra)
-		_, added := run()
-		p.files = p.files[:len(p.files)-1]
-		nonTest := func(diags []wholeDiag) map[wholeKey]bool {
-			out := map[wholeKey]bool{}
-			for k := range wholeKeys(diags, rule.Qualify) {
-				if !strings.HasSuffix(k.file, "_test.go") {
-					out[k] = true
-				}
-			}
-			return out
-		}
-		for i := range added {
-			was := base[min(i, len(base)-1)]
-			if got, want := nonTest(added[i]), nonTest(was); !maps.Equal(got, want) {
-				fail("a test file changed a naming report on a non-test declaration", got, want)
-			}
-			if got, want := wholeKeys(added[i], rule.Boundary), wholeKeys(was, rule.Boundary); !maps.Equal(got, want) {
-				fail("a test file that uses nothing changed a boundary report", got, want)
+	// Adding a test file changes no naming report on a non-test
+	// declaration, and one that uses nothing changes no boundary report.
+	extra := &wholeFile{name: "zzextra_test.go", ns: wholeExtra, test: true}
+	extra.decls = []*wholeDecl{
+		{kind: wholeTest, name: "TestZzextra", exported: true, slot: "doc", file: extra},
+		{kind: wholeVar, name: "seed", slot: "doc", file: extra},
+	}
+	p.files = append(p.files, extra)
+	_, added := run()
+	p.files = p.files[:len(p.files)-1]
+	nonTest := func(diags []wholeDiag) map[wholeKey]bool {
+		out := map[wholeKey]bool{}
+		for k := range wholeKeys(diags, rule.Qualify) {
+			if !strings.HasSuffix(k.file, "_test.go") {
+				out[k] = true
 			}
 		}
-		if r.oneNamespaceWithTests() {
-			tally["test files added that take the count past one"]++
+		return out
+	}
+	for i := range added {
+		was := base[min(i, len(base)-1)]
+		if got, want := nonTest(added[i]), nonTest(was); !maps.Equal(got, want) {
+			fail("a test file changed a naming report on a non-test declaration", got, want)
 		}
+		if got, want := wholeKeys(added[i], rule.Boundary), wholeKeys(was, rule.Boundary); !maps.Equal(got, want) {
+			fail("a test file that uses nothing changed a boundary report", got, want)
+		}
+	}
+	if tally != nil && r.oneNamespaceWithTests() {
+		tally["test files added that take the count past one"]++
+	}
 
-		// A file renamed into the same namespace via //declscope:namespace
-		// changes no report.
-		if f := r.renamable(); f != nil {
-			old := f.name
-			f.name, f.named = "zz"+old, true
-			_, renamed := run()
-			f.name, f.named = old, false
-			for i := range base {
-				want := map[wholeKey]bool{}
-				for k := range wholeKeys(base[i]) {
-					if k.file == old {
-						k.file = "zz" + old
-					}
-					want[k] = true
+	// A file renamed into the same namespace via //declscope:namespace
+	// changes no report.
+	if renameFile != nil {
+		old := renameFile.name
+		renameFile.name, renameFile.named = "zz"+old, true
+		_, renamed := run()
+		renameFile.name, renameFile.named = old, false
+		for i := range base {
+			want := map[wholeKey]bool{}
+			for k := range wholeKeys(base[i]) {
+				if k.file == old {
+					k.file = "zz" + old
 				}
-				if got := wholeKeys(renamed[i]); !maps.Equal(got, want) {
-					fail("renaming "+old+" into its own namespace changed a report", got, want)
-				}
+				want[k] = true
 			}
+			if got := wholeKeys(renamed[i]); !maps.Equal(got, want) {
+				fail("renaming "+old+" into its own namespace changed a report", got, want)
+			}
+		}
+		if tally != nil {
 			tally["files renamed"]++
 		}
+	}
 
-		// A use from the declaration's own namespace makes no boundary report.
-		if f, d := r.sameNamespaceUse(); f != nil {
-			f.tail = append(f.tail, d)
-			_, used := run()
-			f.tail = f.tail[:len(f.tail)-1]
-			for i := range base {
-				if got, want := wholeKeys(used[i], rule.Boundary), wholeKeys(base[i], rule.Boundary); !maps.Equal(got, want) {
-					fail("a use of "+d.name+" from its own namespace changed a boundary report", got, want)
-				}
+	// A use from the declaration's own namespace makes no boundary report.
+	if sameUse != nil {
+		sameUse.file.tail = append(sameUse.file.tail, sameUse.decl)
+		_, used := run()
+		sameUse.file.tail = sameUse.file.tail[:len(sameUse.file.tail)-1]
+		for i := range base {
+			if got, want := wholeKeys(used[i], rule.Boundary), wholeKeys(base[i], rule.Boundary); !maps.Equal(got, want) {
+				fail("a use of "+sameUse.decl.name+" from its own namespace changed a boundary report", got, want)
 			}
+		}
+		if tally != nil {
 			tally["uses added inside a namespace"]++
 		}
+	}
 
-		// Stating //declscope:shared never adds a boundary report, and stating
-		// //declscope:private never removes one.
-		for _, d := range r.unstated() {
-			for _, stated := range []string{"shared", "private"} {
-				d.slot = stated
-				_, changed := run()
-				d.slot = "doc"
-				for i := range base {
-					got, was := wholeKeys(changed[i], rule.Boundary), wholeKeys(base[i], rule.Boundary)
-					sub, super, relation := got, was, "stating shared on "+d.name+" added a boundary report"
-					if stated == "private" {
-						sub, super, relation = was, got, "stating private on "+d.name+" removed a boundary report"
+	// Stating //declscope:shared never adds a boundary report, and stating
+	// //declscope:private never removes one.
+	for _, d := range unstated {
+		for _, stated := range []string{"shared", "private"} {
+			d.slot = stated
+			_, changed := run()
+			d.slot = "doc"
+			for i := range base {
+				got, was := wholeKeys(changed[i], rule.Boundary), wholeKeys(base[i], rule.Boundary)
+				sub, super, relation := got, was, "stating shared on "+d.name+" added a boundary report"
+				if stated == "private" {
+					sub, super, relation = was, got, "stating private on "+d.name+" removed a boundary report"
+				}
+				for k := range sub {
+					if !super[k] {
+						fail(relation, got, was)
+						break
 					}
-					for k := range sub {
-						if !super[k] {
-							fail(relation, got, was)
-							break
-						}
-					}
-					if !maps.Equal(got, was) {
-						tally["directives stated that move a boundary report, "+stated]++
-					}
+				}
+				if tally != nil && !maps.Equal(got, was) {
+					tally["directives stated that move a boundary report, "+stated]++
 				}
 			}
 		}
 	}
-	tally.floor(t, seeds, full, map[string]int{
-		"test files added that take the count past one": 40,
+}
+
+func TestWholeRelations(t *testing.T) {
+	dir := t.TempDir()
+	pkgGen := wholePackageGen()
+	rapid.Check(t, func(rt *rapid.T) {
+		p := pkgGen.Draw(rt, "pkg")
+		r := wholeRelations{p: p}
+		var renameFile *wholeFile
+		if cands := r.renamables(); len(cands) > 0 {
+			renameFile = rapid.SampledFrom(cands).Draw(rt, "renameFile")
+		}
+		var sameUse *wholeFileDecl
+		if cands := r.sameNamespaceUses(); len(cands) > 0 {
+			pick := rapid.SampledFrom(cands).Draw(rt, "sameNamespaceUse")
+			sameUse = &pick
+		}
+		var unstated []*wholeDecl
+		if cands := r.unstateds(); len(cands) > 0 {
+			i := rapid.IntRange(0, len(cands)-1).Draw(rt, "unstated1")
+			unstated = []*wholeDecl{cands[i]}
+			if len(cands) > 1 && rapid.Bool().Draw(rt, "secondUnstated") {
+				j := rapid.IntRange(0, len(cands)-2).Draw(rt, "unstated2")
+				if j >= i {
+					j++
+				}
+				unstated = append(unstated, cands[j])
+			}
+		}
+		wholeCheckRelations(rt, dir, p, renameFile, sameUse, unstated, nil)
+	})
+}
+
+// TestWholeGeneratorCoverage pins the generator's shape, fix, and metamorphic
+// relation floors over a deterministic 400-seed corpus so coverage checks run
+// identically locally and in CI without random flakiness.
+func TestWholeGeneratorCoverage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 400-package generator coverage under -short")
+	}
+	const corpus = 400
+	dir := t.TempDir()
+	pkgGen := wholePackageGen()
+	tally := wholeTally{}
+
+	for seed := 1; seed <= corpus; seed++ {
+		p := pkgGen.Example(seed)
+		files := p.render()
+		tally.shapes(p)
+		for _, variant := range wholeVariants(files) {
+			nonTest, withTests := p.counts(variant)
+			if withTests > nonTest {
+				tally["variants whose test files add a namespace"]++
+			}
+			if nonTest <= 1 && withTests > 1 {
+				tally["variants with one namespace but for the test files"]++
+			}
+		}
+
+		wholeVerifyFixSettles(t, dir, fmt.Sprintf("seed %d", seed), files, p.opts, tally)
+
+		r := wholeRelations{p: p}
+		var renameFile *wholeFile
+		if cands := r.renamables(); len(cands) > 0 {
+			renameFile = cands[seed%len(cands)]
+		}
+		var sameUse *wholeFileDecl
+		if cands := r.sameNamespaceUses(); len(cands) > 0 {
+			pick := cands[seed%len(cands)]
+			sameUse = &pick
+		}
+		var unstated []*wholeDecl
+		if cands := r.unstateds(); len(cands) > 0 {
+			i := seed % len(cands)
+			unstated = []*wholeDecl{cands[i]}
+			if len(cands) > 1 {
+				unstated = append(unstated, cands[(i+1)%len(cands)])
+			}
+		}
+		wholeCheckRelations(t, dir, p, renameFile, sameUse, unstated, tally)
+	}
+
+	tally.floor(t, map[string]int{
+		"packages with a file that declares nothing":             20,
+		"packages with a file that holds only an import":         20,
+		"packages with a namespace only test files declare":      40,
+		"packages with the core and its test file":               20,
+		"packages with a generated file":                         40,
+		"packages with a file in a stated namespace":             80,
+		"packages with a file-level scope directive":             40,
+		"packages with a namespace no name can start with":       100,
+		"packages with a foreign method":                         40,
+		"variants whose test files add a namespace":              40,
+		"variants with one namespace but for the test files":     10,
+		"packages -fix changes":                                  150,
+		"fixes applied, boundary":                                150,
+		"fixes applied, qualify":                                 50,
+		"fixes applied, surplus":                                 10,
+		"fixes applied, unused":                                  20,
+		"test files added that take the count past one":          40,
 		"files renamed":                                          100,
 		"uses added inside a namespace":                          100,
 		"directives stated that move a boundary report, shared":  50,
@@ -815,10 +931,19 @@ func TestWholeRelations(t *testing.T) {
 	})
 }
 
-// wholeRelations picks what TestWholeRelations changes in one package.
+type wholeFileDecl struct {
+	file *wholeFile
+	decl *wholeDecl
+}
+
+func (p wholeFileDecl) GoString() string {
+	return fmt.Sprintf("%s:%s", p.file.name, p.decl.name)
+}
+
+// wholeRelations finds candidates for what TestWholeRelations changes in one
+// package.
 type wholeRelations struct {
-	p    *wholePackage
-	seed uint64
+	p *wholePackage
 }
 
 // oneNamespaceWithTests reports whether the package with its tests declares
@@ -832,62 +957,54 @@ func (r wholeRelations) oneNamespaceWithTests() bool {
 	return withTests == 1
 }
 
-// shuffled returns the files in an order drawn from the package's seed, so
-// that each relation picks from every file, not the first.
-func (r wholeRelations) shuffled() []*wholeFile {
-	out := slices.Clone(r.p.files)
-	rng := rand.New(rand.NewPCG(r.seed, 0x7e1a))
-	rng.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+// renamables lists non-test files whose namespace comes from their name, and
+// that //declscope:namespace can name. Core files are left out: their test
+// files join them by name.
+func (r wholeRelations) renamables() []*wholeFile {
+	var out []*wholeFile
+	for _, f := range r.p.files {
+		if !f.test && !f.generated && !f.named && !f.ns.core && f.ns != whole2fa {
+			out = append(out, f)
+		}
+	}
 	return out
 }
 
-// renamable is a non-test file whose namespace comes from its name, and that
-// //declscope:namespace can name. A core file is left out: its test file joins
-// it by name.
-func (r wholeRelations) renamable() *wholeFile {
-	for _, f := range r.shuffled() {
-		if !f.test && !f.generated && !f.named && !f.ns.core && f.ns != whole2fa {
-			return f
-		}
-	}
-	return nil
-}
-
-// sameNamespaceUse is a non-test file and a declaration of its namespace it
-// can use without naming anything outside it.
-func (r wholeRelations) sameNamespaceUse() (*wholeFile, *wholeDecl) {
-	for _, f := range r.shuffled() {
+// sameNamespaceUses lists (file, decl) pairs where a non-test file can use a
+// declaration of its own namespace without naming anything outside it.
+func (r wholeRelations) sameNamespaceUses() []wholeFileDecl {
+	var out []wholeFileDecl
+	for _, f := range r.p.files {
 		if f.test || f.generated {
 			continue
 		}
-		for _, g := range r.shuffled() {
+		for _, g := range r.p.files {
 			if g.test || g.generated || g.ns != f.ns {
 				continue
 			}
 			for _, d := range g.decls {
-				candidates := append([]*wholeDecl{d}, d.fields...)
-				for _, x := range candidates {
+				for _, x := range append([]*wholeDecl{d}, d.fields...) {
 					if x.kind == wholeMethod && x.owner.file.ns != f.ns {
 						continue
 					}
-					return f, x
+					out = append(out, wholeFileDecl{file: f, decl: x})
 				}
 			}
 		}
 	}
-	return nil, nil
+	return out
 }
 
-// unstated lists up to two declarations that state no scope.
-func (r wholeRelations) unstated() []*wholeDecl {
+// unstateds lists declarations that state no scope.
+func (r wholeRelations) unstateds() []*wholeDecl {
 	var out []*wholeDecl
-	for _, f := range r.shuffled() {
+	for _, f := range r.p.files {
 		if f.generated {
 			continue
 		}
 		for _, d := range f.decls {
 			for _, x := range append([]*wholeDecl{d}, d.fields...) {
-				if x.slot == "doc" && x.kind != wholeTest && len(out) < 2 {
+				if x.slot == "doc" && x.kind != wholeTest {
 					out = append(out, x)
 				}
 			}
