@@ -299,18 +299,15 @@ func surplusMessage(rep *target, group []*target, need scope.Scope) string {
 
 // surplusReason says why a scope is wider than its uses need, from the
 // narrowest scope that admits them.
+//
+// A report needs a scope narrower than the one stated, which is shared at
+// most, so need is private or shared(test).
 func surplusReason(need scope.Scope) string {
-	switch need {
-	case scope.Private:
+	if need == scope.Private {
 		return "no use from another namespace is visible to declscope"
-	case scope.SharedTest:
-		return "every use from another namespace visible to declscope is in a test file, which " +
-			scope.SharedTest.Directive() + " admits"
-	case scope.Shared:
-		return "a use from another namespace outside a test file is visible to declscope"
-	default:
-		return "unknown scope"
 	}
+	return "every use from another namespace visible to declscope is in a test file, which " +
+		scope.SharedTest.Directive() + " admits"
 }
 
 // surplusSeesEveryFile reports whether this pass reads every reference site the

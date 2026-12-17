@@ -583,6 +583,19 @@ var convergenceCases = []convergenceCase{
 		},
 	},
 	{
+		// A field's boundary fix moves it off its type's redundant
+		// shared(test), and the unused deletion of that directive is offered
+		// in the same run.
+		name:   "field moved off a redundant shared(test) on its type",
+		config: "rules:\n  surplus: off\n",
+		files: map[string]string{
+			"user.go": "//declscope:shared(test)\n\npackage x\n\n//declscope:shared(test)\ntype userCard struct {\n\tid   int\n\tnote int\n}\n\n" +
+				"//declscope:shared // order.go reads its notes\nfunc userMake() userCard { return userCard{} }\n\nfunc userProbe() int { return 1 }\n",
+			"order.go":      "package x\n\nfunc orderNote() int { return userMake().note }\n\nvar _ = orderNote\n",
+			"order_test.go": "package x\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) { _ = userCard{}.id + userProbe() }\n",
+		},
+	},
+	{
 		// An interface conversion in a test file reaches the method without
 		// spelling it: surplus must count it as a use from a test file.
 		name:   "method reached through an interface conversion in a test file, under strict",

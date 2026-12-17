@@ -119,26 +119,19 @@ func edgesForSurvey(c *collection, t *target, crossed measure.FindingState) []me
 // are declared for the tests, a decision recorded like a shared one's and
 // counted apart from it.
 func stateOfUnreportedSurveyedEdge(t *target, violating bool) measure.EdgeState {
+	// Crossed where the scope does not admit it, and nothing reported: the
+	// rule was not asked. Nothing about this crossing has been decided. A
+	// private declaration admits no crossing, so it is always here.
 	if violating {
-		// Crossed where the scope does not admit it, and nothing reported:
-		// the rule was not asked. Nothing about this crossing has been
-		// decided.
 		return measure.EdgeUnchecked
 	}
-	switch t.scope {
-	case scope.Private:
-		// A private declaration admits no crossing, so it is never here.
-		return measure.EdgeUnchecked
-	case scope.SharedTest:
+	if t.scope == scope.SharedTest {
 		return measure.EdgeDeclaredTest
-	case scope.Shared:
-		if t.decided && t.boundBy.Scope == scope.Shared {
-			return measure.EdgeDeclared
-		}
-		return measure.EdgeOpen
-	default:
-		return measure.EdgeUnchecked
 	}
+	if t.decided && t.boundBy.Scope == scope.Shared {
+		return measure.EdgeDeclared
+	}
+	return measure.EdgeOpen
 }
 
 // nameFindingForSurvey records one naming finding against the declaration it

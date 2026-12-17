@@ -1719,23 +1719,23 @@ graph LR
 | golden → (core)     |        |        4 |              0 |         0 |        0 |      0 |  4 of 81 |    9 |
 | json → summary      | yes    |        3 |              0 |         0 |        0 |      0 |  3 of 27 |    9 |
 | markdown → summary  | yes    |        3 |              0 |         0 |        0 |      0 |  3 of 27 |    7 |
-| markdown → crossing |        |        2 |              0 |         0 |        0 |      0 |  2 of 21 |    7 |
+| markdown → crossing |        |        2 |              0 |         0 |        0 |      0 |  2 of 22 |    7 |
 | cell → markdown     | yes    |        2 |              0 |         0 |        0 |      0 |  2 of 10 |    3 |
 | format → json       |        |        2 |              0 |         0 |        0 |      0 | 2 of 109 |    2 |
 | format → markdown   |        |        2 |              0 |         0 |        0 |      0 |  2 of 10 |    2 |
 | markdown → reach    |        |        2 |              0 |         0 |        0 |      0 |   2 of 9 |    2 |
-| summary → crossing  |        |        2 |              0 |         0 |        0 |      0 |  2 of 21 |    2 |
+| summary → crossing  |        |        2 |              0 |         0 |        0 |      0 |  2 of 22 |    2 |
 | crossing → (core)   |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    3 |
 | golden → markdown   |        |        1 |              0 |         0 |        0 |      0 |  1 of 10 |    3 |
 | golden → reach      |        |        1 |              0 |         0 |        0 |      0 |   1 of 9 |    3 |
 | cell → summary      |        |        1 |              0 |         0 |        0 |      0 |  1 of 27 |    2 |
-| golden → crossing   |        |        1 |              0 |         0 |        0 |      0 |  1 of 21 |    2 |
+| golden → crossing   |        |        1 |              0 |         0 |        0 |      0 |  1 of 22 |    2 |
 | golden → format     |        |        0 |              1 |         0 |        0 |      0 |   1 of 9 |    2 |
 | cell → (core)       |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    1 |
 | cell → json         |        |        1 |              0 |         0 |        0 |      0 | 1 of 109 |    1 |
 | format → (core)     |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    1 |
 | golden → json       |        |        1 |              0 |         0 |        0 |      0 | 1 of 109 |    1 |
-| json → crossing     |        |        1 |              0 |         0 |        0 |      0 |  1 of 21 |    1 |
+| json → crossing     |        |        1 |              0 |         0 |        0 |      0 |  1 of 22 |    1 |
 | markdown → qualify  |        |        1 |              0 |         0 |        0 |      0 |  1 of 15 |    1 |
 | qualify → (core)    |        |        1 |              0 |         0 |        0 |      0 |  1 of 81 |    1 |
 | summary → json      | yes    |        1 |              0 |         0 |        0 |      0 | 1 of 109 |    1 |

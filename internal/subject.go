@@ -582,10 +582,9 @@ func (c *collection) mayViolateUnseen(pass *analysis.Pass, t *target) bool {
 	case scope.SharedTest:
 		return c.mayCrossUnseenFrom(pass, t, c.unseen(pass).nonTestNames)
 	case scope.Shared:
-		return false
-	default:
-		return true
+		// It admits every use.
 	}
+	return false
 }
 
 // mayCrossUnseenOutsideTests reports whether an unseen file that is not a

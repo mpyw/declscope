@@ -69,7 +69,8 @@ func (s Scope) Admits(u Use) bool {
 // Narrowest returns the narrowest scope that admits every use in uses. With no
 // use it is Private.
 func Narrowest(uses ...Use) Scope {
-	for _, s := range All {
+	// Shared, the last, admits every use.
+	for _, s := range All[:len(All)-1] {
 		admitsAll := true
 		for _, u := range uses {
 			if !s.Admits(u) {

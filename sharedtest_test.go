@@ -179,3 +179,54 @@ func TestSharedTestVariant(t *testing.T) {
 func TestSharedTestMalformed(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), declscope.Analyzer, "sharedtestmalformed")
 }
+
+// TestSharedTestFixChoosesShared pins the two cases where a test-only use
+// still gets //declscope:shared: a build-excluded non-test file names the
+// declaration, and an exported field the type's directive would reach is
+// read outside the tests.
+func TestSharedTestFixChoosesShared(t *testing.T) {
+	sharedTestCheck(t, "sharedtestexcluded", []string{}, []string{
+		`user.go:7 boundary //declscope:shared | func userFixture is private to namespace "user", but is used from namespace "order"`,
+	})
+	sharedTestCheck(t, "sharedtestexportedmember", []string{}, []string{
+		`user.go:7 boundary //declscope:shared | type userBox is private to namespace "user", but is used from namespace "order"`,
+	})
+}
+
+// TestSharedTestReachFromTests pins two reaches without a crossing that
+// count from the test file they are written in: an instantiation whose type
+// argument satisfies the constraint, and an unkeyed literal through a type
+// parameter whose type set holds the struct.
+func TestSharedTestReachFromTests(t *testing.T) {
+	sharedTestCheck(t, "sharedtestinstances", []string{}, []string{
+		`user.go:10 surplus - | //declscope:shared on userProbe.value: every use from another namespace visible to declscope is in a test file, which //declscope:shared(test) admits`,
+		`user.go:7 surplus - | //declscope:shared on userProbe: every use from another namespace visible to declscope is in a test file, which //declscope:shared(test) admits`,
+	})
+	sharedTestCheck(t, "sharedtesttypeset", []string{}, []string{
+		`user.go:6 surplus - | //declscope:shared on userRow, userRow.count: every use from another namespace visible to declscope is in a test file, which //declscope:shared(test) admits`,
+	})
+}
+
+// TestSharedTestMovedMembers pins what a member's boundary fix under an
+// enclosing shared(test) moves: strict judges the type without the member,
+// and unused strict deletes the type's redundant directive in the same run.
+func TestSharedTestMovedMembers(t *testing.T) {
+	right := `user.go:10 boundary %s | field userPair.right is declared shared(test) by the file's //declscope:shared(test), but is used from namespace "order" outside its tests`
+	sharedTestCheck(t, "sharedtestmemberleaving",
+		[]string{fmt.Sprintf(right, "-")},
+		[]string{
+			fmt.Sprintf(right, "//declscope:shared"),
+			"user.go:8 surplus //\n//declscope:private | type userPair takes shared(test) scope from the file's //declscope:shared(test), but no use from another namespace is visible to declscope",
+		})
+	card := `user.go:10 unused %s | unused //declscope:shared(test) on userCard: it already has shared(test) scope`
+	note := `user.go:13 boundary %s | field userCard.note is declared shared(test) by //declscope:shared(test) on userCard, but is used from namespace "order" outside its tests`
+	sharedTestCheck(t, "sharedtestrestated",
+		[]string{fmt.Sprintf(card, "-"), fmt.Sprintf(note, "-")},
+		[]string{fmt.Sprintf(card, "(delete)"), fmt.Sprintf(note, "//declscope:shared")})
+}
+
+// TestSharedTestMalformedFile pins a malformed spelling before the package
+// clause of a non-test file.
+func TestSharedTestMalformedFile(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), declscope.Analyzer, "sharedtestmalformedfile")
+}
