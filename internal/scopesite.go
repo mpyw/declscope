@@ -580,10 +580,12 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 			if surplusReads && outer.dir.Scope != scope.Private {
 				return false
 			}
-			// A boundary fix on a declaration that takes its scope from outer
-			// is withheld while outer would bind nothing after it; a taker
-			// handed over would offer it in the next run.
-			if slices.ContainsFunc(r.takers[outer.dir.ScopePos], func(o *target) bool {
+			// A boundary fix on a declaration that takes its scope from an
+			// outer shared(test) is withheld while outer would bind nothing
+			// after it; a taker handed over would offer it in the next run.
+			// Only shared(test) has such a fix: under an outer private, the
+			// boundary report carries none, and nothing waits on outer.
+			if outer.dir.Scope == scope.SharedTest && slices.ContainsFunc(r.takers[outer.dir.ScopePos], func(o *target) bool {
 				return !r.restated[o] && r.opts.Boundary.Reports() && r.violates(o)
 			}) {
 				return false
