@@ -60,6 +60,8 @@ Each file's patterns are read against **its own** directory, and anchor there wh
 declscope survey -format=json ./... | jq .totals.surplus.found
 ```
 
+**A `//declscope:shared` that only tests need is reported by `surplus`.** Upgrading to a version with `//declscope:shared(test)` adds these reports to a repository that wrote `shared` for its tests. Replace each such directive with `//declscope:shared(test)`. `-fix` does not rewrite a directive written on the declaration itself.
+
 An explicit `-config` replaces the repository's own config. Copy its keys in first when measuring a different mode.
 
 **Before `-fix`, read where its `//declscope:private` directives would land.** When most of them fall under one file-level `//declscope:shared`, the file should not be shared as a whole. Delete the file's directive instead, and share the few declarations other files use. See [Directives](../declscope-authoring/SKILL.md#directives).
@@ -162,7 +164,7 @@ declscope inspect -format=json <that package> # what shape it is in
 
 `-format` takes `markdown` (the default, readable in a terminal and paste-ready) or `json`. Read the JSON.
 
-Add `-test=false` once the first pass is read. In a large package, most of what crosses is test scaffolding. `export_test.go` reaching internals is what that file is for. It sorts above the crossings worth acting on.
+Add `-test=false` once the first pass is read. In a large package, most of what crosses is test scaffolding. `export_test.go` reaching internals is what that file is for. It sorts above the crossings worth acting on. Settle a crossing that only tests make with `//declscope:shared(test)`, not `//declscope:shared`. `inspect` counts it as `declared(test)`.
 
 **`survey` refuses to print a count it cannot stand behind.** It stops on a package that does not type-check, or that imports one that does not.
 
@@ -191,7 +193,7 @@ Do **not** move the baseline aside to measure: `survey` reports `baselined` as i
 
 **`edges[]` does not count findings.** One declaration reached from three namespaces is three rows and one finding, so the rows always outnumber `findings.boundary.reported`. Count distinct `declaration` values, or read `crossings[]`, or read the tally.
 
-An edge's `state` (`edges[].state`) is one of six:
+An edge's `state` (`edges[].state`) is one of seven:
 
 | State | Meaning |
 | --- | --- |
@@ -199,6 +201,7 @@ An edge's `state` (`edges[].state`) is one of six:
 | `baselined` | A finding, absorbed by the baseline |
 | `ignored` | A finding, silenced by an ignore |
 | `declared` | No finding: a `//declscope:shared` says it is shared |
+| `declared(test)` | No finding: the use is in a test file, and a `//declscope:shared(test)` admits it |
 | `open` | No finding: shared because nothing says otherwise, which is most exported API |
 | `unchecked` | No finding: `rules.boundary` is `off` |
 
