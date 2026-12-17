@@ -6,73 +6,87 @@ import Declscope.ShrinkSettle
 The model of the retired spec `shrink_claim`, and of the loop of `run.judge` in
 `internal/shrink/shrink.go` that it sits in (`renameClaims` in `internal/shrink/rename.go`).
 
-Two fixes clash when their declarations lower to one name: `Foo` and `FOO` both become `foo`.
-Once settling has chosen the fixes that stand, they claim their names in order: the released
-ones first, then the rest, each group by place. A fix that finds its name claimed loses it,
-keeps its name, and judging starts again, since a declaration that keeps its name may hold
-more. A loser whose name no standing fix takes lost to a fix settling has withheld since. The
-first such loser is released, claims first from then on, and judging starts again. Each loser
-is released once.
+Two fixes clash when their declarations lower to one name at package scope (`Foo` and `FOO` both
+become `foo`), or when two member/embedded-type renames lower to one name on any shared holder
+type (`A.ID` and `B.Id` on a struct embedding `A` and `B`). Member clashes are symmetric but
+**not transitive**: `A` can clash with `B` and `B` with `C` while `A` and `C` do not clash.
 
-The first part is the loop for any settling that keeps within what it is given (`Settles`),
-for any number of declarations:
+Once settling has chosen the fixes that stand, they claim their names greedily in order: the
+released ones first, then the rest, each group by place (`order`). Only fixes that succeed record
+their claim (`claimPass`); a fix that clashes with an already-claimed winner loses, keeps its name,
+and judging starts again, since a declaration that keeps its name may hold more. A loser whose
+name no standing fix clashes with lost to a fix settling has withheld since. The first such loser
+is released, claims first from then on, and judging starts again. Each loser is released once.
+
+The first part is the loop for any settling that keeps within what it is given (`Settles`) and any
+symmetric clash relation (`Symm`), for any number of declarations:
 
 | Claim | Theorem |
 | --- | --- |
 | Claiming ends | `claims_end`: within `3n + 1` rounds |
-| No two applied fixes give one name to two declarations | `applied_never_share_a_name` |
-| A second run keeps every loser never released | `second_run_keeps_losers`: its name is taken by a fix that stands, so the next run's rename guard withholds it |
+| No two applied fixes clash | `applied_never_share_a_name` |
+| A second run keeps every loser never released | `second_run_keeps_losers`: a standing fix clashes with it, so the next run's rename guard withholds it |
+| Greedy claiming is load-bearing under non-transitive clashes | `all_standing_loses_rule_rejected` |
 
-The second part puts `ShrinkSettle` in for settling, as Go does, and judges a whole package
-twice: once, and again with the first run's fixes applied. `second_run_agrees` proves the
-conditional two-run property: where every loser of the first run has its name taken by a standing
-fix, the second run fixes nothing further and reads every declaration as the first did (with each
-applied fix `.gone`). `second_run_keeps_losers` discharges that hypothesis for every loser never
-released; a released loser that loses again stays withheld while its winner may later be withheld,
-leaving that case outside the hypothesis (the known gap).
+The second part puts `ShrinkSettle` in for settling, as Go does, with both package-scope and
+holder-set member clashes plus per-block const sets, and judges a whole package twice: once, and
+again with the first run's fixes applied. `second_run_agrees` proves the conditional two-run
+property: where every loser of the first run clashes with a standing fix, the second run fixes
+nothing further and reads every declaration as the first did (with each applied fix `.gone`).
+`second_run_keeps_losers` discharges that hypothesis for every loser never released; a released
+loser that loses again stays withheld while its winner may later be withheld, leaving that case
+outside the hypothesis (the known gap).
 
-`TestShrinkJudgeAgreesWithLean` writes 600 fixed pseudo-random rows from `table` as Go source,
-runs `shrink.Run`, applies the fixes, runs it again, and compares both runs with `Row.judge`.
+`TestShrinkJudgeAgreesWithLean` writes 600 fixed pseudo-random rows from `table` as Go source
+(including non-transitive member/embedded-type clashes and multiple const blocks per type), runs
+`shrink.Run`, applies the fixes, runs it again, and compares both runs with `Row.judge`.
 
 Out of scope:
-- Clashes are modeled as equality of package-scope name classes (`Option Nat`), with `none` for
-  methods. Go's member renames (`internal/shrink/rename.go`) check non-transitive holder-set
-  intersections and record only winning claims; those non-transitive clashes are tested directly
-  in Go.
 - Ignore and baseline suppression in `internal/shrink/shrink.go` are outside this model.
 -/
 
 namespace Declscope.ShrinkClaim
 
-open ShrinkSettle (Fix Closed Within settle takenOutWith getAt tab getAt_tab)
+open ShrinkSettle (Fix Closed Within ConstSet settle takenOutWith getAt tab getAt_tab)
 
-/-! ## Claiming, for any settling -/
+/-! ## Claiming, for any settling and any symmetric clash relation -/
 
 section Loop
 
-variable (n : Nat) (J : Fix) (settleBy : Fix → List Bool) (name : Nat → Option Nat)
+variable (n : Nat) (J : Fix) (settleBy : Fix → List Bool) (clash : Nat → Nat → Bool)
 
 /-- Settling only takes fixes away. -/
 def Settles : Prop := ∀ S : Fix, Fix.sub (getAt (settleBy S)) S
 
-/-- `j` claims before `i`: released first, then by place. -/
-def before (first : Fix) (j i : Nat) : Bool :=
-  (first j && !first i) || (first j == first i && j < i)
+/-- Clash is symmetric. It need not be transitive (Go's member renames clash when their holder
+sets intersect). -/
+def Symm : Prop := ∀ i j, clash i j = clash j i
 
-/-- `i` and `j` lower to one name. -/
-def clash (i j : Nat) : Bool :=
-  match name i with
-  | some k => name j == some k
-  | none => false
+/-- The claim order: released declarations first, then the rest, each group in place order,
+matching `slices.Concat(verdictsFirst(vs, first, true), verdictsFirst(vs, first, false))`. -/
+def order (first : Fix) : List Nat :=
+  (List.range n).filter (fun i => first i) ++ (List.range n).filter (fun i => !first i)
 
-/-- A fix that stands loses when one that claims before it takes its name: the first fix of a
-name claims it, and every later one finds it claimed. -/
+/-- Greedy sequential claiming over `ord`, matching Go's `renameClaims.take` loop: only winners
+enter `claimed`, and a standing fix that clashes with an already-claimed winner joins `lostNow`
+without claiming anything. -/
+def claimFold (F : Fix) (ord : List Nat) (acc : List Nat × List Nat) : List Nat × List Nat :=
+  ord.foldl (fun (claimed, lostNow) i =>
+    if !F i then (claimed, lostNow)
+    else if claimed.any (fun j => clash j i) then (claimed, i :: lostNow)
+    else (i :: claimed, lostNow)) acc
+
+/-- One greedy claiming pass over `0 .. n - 1` in `order n first`. Returns `(claimed, lostNow)`. -/
+def claimPass (F first : Fix) : List Nat × List Nat :=
+  claimFold clash F (order n first) ([], [])
+
+/-- A fix loses this round iff the greedy pass puts it in `lostNow`. -/
 def loses (F first : Fix) (i : Nat) : Bool :=
-  F i && (List.range n).any fun j => F j && before first j i && clash name j i
+  (claimPass n clash F first).2.contains i
 
-/-- No standing fix has taken `i`'s name. -/
+/-- No standing fix clashes with `i`, matching `claims.free(v.plan)` once no clash occurs. -/
 def free (F : Fix) (i : Nat) : Bool :=
-  !(List.range n).any fun j => F j && clash name j i
+  !(List.range n).any fun j => F j && clash j i
 
 /-- The losers, and the losers released, as lists of the first `n` values. -/
 structure State where
@@ -89,26 +103,27 @@ def State.init : State := ⟨[], []⟩
 /-- What settling leaves standing, with the losers withheld. -/
 def State.standing (s : State) : Fix := getAt (settleBy fun i => J i && !s.lost i)
 
-/-- One round of judging: the losers of the claims, or else the first loser to release, or
-else `none`, the end. -/
+/-- One round of judging: greedy claiming over the settled fixes, or else releasing the first
+free un-released loser, or else `none`, the end. -/
 def step (s : State) : Option State :=
   let FL := settleBy fun i => J i && !s.lost i
-  if (List.range n).any (loses n name (getAt FL) s.first) then
-    some ⟨tab n fun i => s.lost i || loses n name (getAt FL) s.first i, s.firstL⟩
+  let pass := claimPass n clash (getAt FL) s.first
+  if !pass.2.isEmpty then
+    some ⟨tab n fun i => s.lost i || pass.2.contains i, s.firstL⟩
   else
-    match (List.range n).find? fun i => s.lost i && !s.first i && free n name (getAt FL) i with
+    match (List.range n).find? fun i => s.lost i && !s.first i && free n clash (getAt FL) i with
     | some i => some ⟨tab n fun j => s.lost j && j != i, tab n fun j => s.first j || j == i⟩
     | none => none
 
 def loop : Nat → State → State
   | 0, s => s
   | k + 1, s =>
-    match step n J settleBy name s with
+    match step n J settleBy clash s with
     | some s' => loop k s'
     | none => s
 
 /-- Judging: `3n + 1` rounds, which `claims_end` shows is enough. -/
-def judge : State := loop n J settleBy name (3 * n + 1) State.init
+def judge : State := loop n J settleBy clash (3 * n + 1) State.init
 
 def Inv (s : State) : Prop := s.lost.sub J ∧ Within n s.first
 
@@ -116,7 +131,146 @@ def Inv (s : State) : Prop := s.lost.sub J ∧ Within n s.first
 def measure (s : State) : Nat :=
   2 * ShrinkSettle.count n (fun i => !s.first i) + ShrinkSettle.count n (fun i => !s.lost i)
 
-variable {n J settleBy name}
+variable {n J settleBy clash}
+
+private theorem mem_order_iff {first : Fix} {i : Nat} : i ∈ order n first ↔ i < n := by
+  simp only [order, List.mem_append, List.mem_filter, List.mem_range]
+  cases first i <;> simp
+
+private theorem claimFold_subset (F : Fix) :
+    ∀ (ord cl lo : List Nat),
+      (∀ x ∈ cl, x ∈ (claimFold clash F ord (cl, lo)).1) ∧
+      (∀ x ∈ lo, x ∈ (claimFold clash F ord (cl, lo)).2)
+  | [], _, _ => ⟨fun _ h => h, fun _ h => h⟩
+  | a :: rest, cl, lo => by
+    simp only [claimFold, List.foldl_cons]
+    cases hf : F a with
+    | false =>
+      simp only [Bool.not_false, ite_true]
+      exact claimFold_subset F rest cl lo
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ite_false]
+      cases hc : cl.any (fun j => clash j a) with
+      | true =>
+        simp only [ite_true]
+        have ih := claimFold_subset F rest cl (a :: lo)
+        exact ⟨ih.1, fun x hx => ih.2 x (List.mem_cons_of_mem a hx)⟩
+      | false =>
+        simp only [Bool.false_eq_true, ite_false]
+        have ih := claimFold_subset F rest (a :: cl) lo
+        exact ⟨fun x hx => ih.1 x (List.mem_cons_of_mem a hx), ih.2⟩
+
+private theorem claimFold_inv (hsym : Symm clash) (F : Fix) :
+    ∀ (ord cl lo : List Nat),
+      (∀ j ∈ cl, F j = true) →
+      (∀ j ∈ lo, F j = true) →
+      (∀ a ∈ cl, ∀ b ∈ cl, a ≠ b → clash a b = false) →
+      (∀ j ∈ (claimFold clash F ord (cl, lo)).1, F j = true) ∧
+      (∀ j ∈ (claimFold clash F ord (cl, lo)).2, F j = true) ∧
+      (∀ a ∈ (claimFold clash F ord (cl, lo)).1,
+        ∀ b ∈ (claimFold clash F ord (cl, lo)).1, a ≠ b → clash a b = false)
+  | [], _, _, hcl, hlo, hdisj => ⟨hcl, hlo, hdisj⟩
+  | a :: rest, cl, lo, hcl, hlo, hdisj => by
+    simp only [claimFold, List.foldl_cons]
+    cases hf : F a with
+    | false =>
+      simp only [Bool.not_false, ite_true]
+      exact claimFold_inv hsym F rest cl lo hcl hlo hdisj
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ite_false]
+      cases hc : cl.any (fun j => clash j a) with
+      | true =>
+        simp only [ite_true]
+        apply claimFold_inv hsym F rest cl (a :: lo) hcl _ hdisj
+        intro j hj
+        rcases List.mem_cons.mp hj with rfl | hj
+        · exact hf
+        · exact hlo j hj
+      | false =>
+        simp only [Bool.false_eq_true, ite_false]
+        have hno : ∀ j ∈ cl, clash j a = false :=
+          fun j hj => Bool.eq_false_iff.mpr (List.any_eq_false.mp hc j hj)
+        apply claimFold_inv hsym F rest (a :: cl) lo _ hlo _
+        · intro j hj
+          rcases List.mem_cons.mp hj with rfl | hj'
+          · exact hf
+          · exact hcl j hj'
+        · intro x hx y hy hxy
+          rcases List.mem_cons.mp hx with rfl | hx'
+          · rcases List.mem_cons.mp hy with rfl | hy'
+            · exact absurd rfl hxy
+            · rw [hsym]; exact hno y hy'
+          · rcases List.mem_cons.mp hy with rfl | hy'
+            · exact hno x hx'
+            · exact hdisj x hx' y hy' hxy
+
+private theorem claimFold_lost_sub (F : Fix) :
+    ∀ (ord cl lo : List Nat),
+      (∀ j ∈ lo, j < n ∧ F j = true) →
+      (∀ j ∈ ord, j < n) →
+      ∀ j ∈ (claimFold clash F ord (cl, lo)).2, j < n ∧ F j = true
+  | [], _, _, hlo, _ => hlo
+  | a :: rest, cl, lo, hlo, hord => by
+    have ha : a < n := hord a (by simp)
+    have hrest : ∀ j ∈ rest, j < n := fun j hj => hord j (List.mem_cons_of_mem a hj)
+    simp only [claimFold, List.foldl_cons]
+    cases hf : F a with
+    | false =>
+      simp only [Bool.not_false, ite_true]
+      exact claimFold_lost_sub F rest cl lo hlo hrest
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ite_false]
+      cases hc : cl.any (fun j => clash j a) with
+      | true =>
+        simp only [ite_true]
+        apply claimFold_lost_sub F rest cl (a :: lo) _ hrest
+        intro j hj
+        rcases List.mem_cons.mp hj with rfl | hj
+        · exact ⟨ha, hf⟩
+        · exact hlo j hj
+      | false =>
+        simp only [Bool.false_eq_true, ite_false]
+        exact claimFold_lost_sub F rest (a :: cl) lo hlo hrest
+
+private theorem claimFold_mem_ord (F : Fix) :
+    ∀ (ord cl lo : List Nat) (i : Nat), i ∈ ord → F i = true →
+      i ∈ (claimFold clash F ord (cl, lo)).1 ∨ i ∈ (claimFold clash F ord (cl, lo)).2
+  | [], _, _, _, hi, _ => absurd hi (by simp)
+  | a :: rest, cl, lo, i, hi, hfi => by
+    simp only [claimFold, List.foldl_cons]
+    rcases List.mem_cons.mp hi with rfl | hi
+    · simp only [hfi, Bool.not_true, Bool.false_eq_true, ite_false]
+      cases hc : cl.any (fun j => clash j i) with
+      | true =>
+        simp only [ite_true]
+        exact Or.inr ((claimFold_subset F rest cl (i :: lo)).2 i (by simp))
+      | false =>
+        simp only [Bool.false_eq_true, ite_false]
+        exact Or.inl ((claimFold_subset F rest (i :: cl) lo).1 i (by simp))
+    · cases hf : F a with
+      | false =>
+        simp only [Bool.not_false, ite_true]
+        exact claimFold_mem_ord F rest cl lo i hi hfi
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ite_false]
+        cases hc : cl.any (fun j => clash j a) with
+        | true =>
+          simp only [ite_true]
+          exact claimFold_mem_ord F rest cl (a :: lo) i hi hfi
+        | false =>
+          simp only [Bool.false_eq_true, ite_false]
+          exact claimFold_mem_ord F rest (a :: cl) lo i hi hfi
+
+private theorem claimFold_empty_of_false (F : Fix) (hF : ∀ i, F i = false) :
+    ∀ (ord : List Nat), claimFold clash F ord ([], []) = ([], [])
+  | [] => rfl
+  | a :: rest => by
+    simp only [claimFold, List.foldl_cons, hF a, Bool.not_false, ite_true]
+    exact claimFold_empty_of_false F hF rest
+
+private theorem claimPass_lost_sub (F first : Fix) :
+    ∀ j ∈ (claimPass n clash F first).2, j < n ∧ F j = true :=
+  claimFold_lost_sub F (order n first) [] [] (by simp) fun _ h => mem_order_iff.mp h
 
 private theorem count_congr {F G : Fix} (h : ∀ i, i < n → F i = G i) :
     ShrinkSettle.count n F = ShrinkSettle.count n G := by
@@ -134,22 +288,23 @@ private theorem first_tab (L : List Bool) (f : Fix) (i : Nat) :
 
 /-- A round that loses: the losers join. -/
 private theorem step_lose {s s' : State}
-    (hany : (List.range n).any (loses n name (s.standing J settleBy) s.first) = true)
-    (e : step n J settleBy name s = some s') :
-    s' = ⟨tab n fun i => s.lost i || loses n name (s.standing J settleBy) s.first i, s.firstL⟩ := by
+    (hany : (claimPass n clash (s.standing J settleBy) s.first).2.isEmpty = false)
+    (e : step n J settleBy clash s = some s') :
+    s' = ⟨tab n fun i => s.lost i ||
+        (claimPass n clash (s.standing J settleBy) s.first).2.contains i, s.firstL⟩ := by
   simp only [step, State.standing] at e hany ⊢
-  simp only [hany, ite_true] at e
+  simp only [hany, Bool.not_false, ite_true] at e
   exact (Option.some.inj e).symm
 
 /-- A round that releases `i`. -/
 private theorem step_release {s s' : State}
-    (hno : (List.range n).any (loses n name (s.standing J settleBy) s.first) = false)
-    (e : step n J settleBy name s = some s') :
+    (hno : (claimPass n clash (s.standing J settleBy) s.first).2.isEmpty = true)
+    (e : step n J settleBy clash s = some s') :
     ∃ i, i < n ∧ s.lost i = true ∧ s.first i = false ∧
-      free n name (s.standing J settleBy) i = true ∧
+      free n clash (s.standing J settleBy) i = true ∧
       s' = ⟨tab n fun j => s.lost j && j != i, tab n fun j => s.first j || j == i⟩ := by
   simp only [step, State.standing] at e hno
-  simp only [hno, Bool.false_eq_true, ite_false] at e
+  simp only [hno, Bool.not_true, Bool.false_eq_true, ite_false] at e
   split at e
   · rename_i i hf
     have hp := List.find?_some hf
@@ -159,22 +314,23 @@ private theorem step_release {s s' : State}
   · cases e
 
 private theorem step_inv (hs : Settles settleBy) {s s' : State} (h : Inv n J s)
-    (e : step n J settleBy name s = some s') : Inv n J s' := by
-  cases hany : (List.range n).any (loses n name (s.standing J settleBy) s.first)
+    (e : step n J settleBy clash s = some s') : Inv n J s' := by
+  cases hany : (claimPass n clash (s.standing J settleBy) s.first).2.isEmpty
+  · rw [step_lose hany e]
+    refine ⟨fun i hi => ?_, h.2⟩
+    simp only [lost_tab, Bool.and_eq_true, Bool.or_eq_true, List.contains_iff_mem] at hi
+    rcases hi.2 with hi | hi
+    · exact h.1 i hi
+    · have hst := (claimPass_lost_sub (n := n) (clash := clash) _ _ i hi).2
+      have := hs _ i hst
+      simp only [Bool.and_eq_true] at this
+      exact this.1
   · obtain ⟨i, hi, -, -, -, rfl⟩ := step_release hany e
     refine ⟨fun j hj => ?_, fun j hj => ?_⟩
     · simp only [lost_tab, Bool.and_eq_true] at hj
       exact h.1 j hj.2.1
     · simp only [State.first, getAt_tab, Bool.and_eq_true, decide_eq_true_eq] at hj
       exact hj.1
-  · rw [step_lose hany e]
-    refine ⟨fun i hi => ?_, h.2⟩
-    simp only [lost_tab, Bool.and_eq_true, Bool.or_eq_true, loses] at hi
-    rcases hi.2 with hi | ⟨hi, -⟩
-    · exact h.1 i hi
-    · have := hs _ i hi
-      simp only [Bool.and_eq_true] at this
-      exact this.1
 
 private theorem count_insert_le (G : Fix) (i : Nat) :
     ShrinkSettle.count n (fun j => G j || j == i) ≤ ShrinkSettle.count n G + 1 := by
@@ -201,8 +357,32 @@ private theorem count_insert_le (G : Fix) (i : Nat) :
   exact this _ List.nodup_range
 
 private theorem step_measure (hs : Settles settleBy) {s s' : State}
-    (e : step n J settleBy name s = some s') : measure n s' < measure n s := by
-  cases hany : (List.range n).any (loses n name (s.standing J settleBy) s.first)
+    (e : step n J settleBy clash s = some s') : measure n s' < measure n s := by
+  cases hany : (claimPass n clash (s.standing J settleBy) s.first).2.isEmpty
+  · rw [step_lose hany e]
+    obtain ⟨i, hi⟩ := List.exists_mem_of_ne_nil _ (by simpa [List.isEmpty_iff] using hany)
+    obtain ⟨hin, hst⟩ := claimPass_lost_sub (n := n) (clash := clash) _ _ i hi
+    have hsub := hs _ i hst
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsub
+    have hlt : ShrinkSettle.count n
+        (fun j => !(s.lost j ||
+          (claimPass n clash (s.standing J settleBy) s.first).2.contains j)) <
+        ShrinkSettle.count n (fun j => !s.lost j) :=
+      ShrinkSettle.count_lt_of_sub (fun j hj => by
+          simp only [Bool.not_or, Bool.and_eq_true] at hj; exact hj.1)
+        hin (by simp [hsub.2]) (by simp [hsub.2, hi])
+    have c2 : ShrinkSettle.count n (fun j => !State.lost
+        ⟨tab n fun i => s.lost i ||
+          (claimPass n clash (s.standing J settleBy) s.first).2.contains i, s.firstL⟩ j) =
+        ShrinkSettle.count n (fun j => !(s.lost j ||
+          (claimPass n clash (s.standing J settleBy) s.first).2.contains j)) :=
+      count_congr fun j hj => by simp [lost_tab, hj]
+    have c1 : (fun j => !State.first
+        ⟨tab n fun i => s.lost i ||
+          (claimPass n clash (s.standing J settleBy) s.first).2.contains i, s.firstL⟩ j) =
+        fun j => !s.first j := rfl
+    simp only [measure, c1]
+    omega
   · obtain ⟨i, hi, hl, hf, -, rfl⟩ := step_release hany e
     have h1 : ShrinkSettle.count n (fun j => !(s.first j || j == i)) <
         ShrinkSettle.count n (fun j => !s.first j) :=
@@ -224,29 +404,9 @@ private theorem step_measure (hs : Settles settleBy) {s s' : State}
       count_congr fun j hj => by simp [lost_tab, hj]
     simp only [measure]
     omega
-  · rw [step_lose hany e]
-    obtain ⟨i, hi, hl⟩ := List.any_eq_true.mp hany
-    have hst := hs _ i (by simp only [loses, Bool.and_eq_true] at hl; exact hl.1)
-    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hst
-    have hlt : ShrinkSettle.count n
-        (fun j => !(s.lost j || loses n name (s.standing J settleBy) s.first j)) <
-        ShrinkSettle.count n (fun j => !s.lost j) :=
-      ShrinkSettle.count_lt_of_sub (fun j hj => by
-          simp only [Bool.not_or, Bool.and_eq_true] at hj; exact hj.1)
-        (List.mem_range.mp hi) (by simp [hst.2])
-        (by simp only [hst.2, Bool.false_or, Bool.not_eq_false']; exact hl)
-    have c2 : ShrinkSettle.count n (fun j => !State.lost
-        ⟨tab n fun i => s.lost i || loses n name (s.standing J settleBy) s.first i, s.firstL⟩ j) =
-        ShrinkSettle.count n (fun j => !(s.lost j || loses n name (s.standing J settleBy) s.first j)) :=
-      count_congr fun j hj => by simp [lost_tab, hj]
-    have c1 : (fun j => !State.first
-        ⟨tab n fun i => s.lost i || loses n name (s.standing J settleBy) s.first i, s.firstL⟩ j) =
-        fun j => !s.first j := rfl
-    simp only [measure, c1]
-    omega
 
 private theorem loop_inv (hs : Settles settleBy) :
-    ∀ k s, Inv n J s → Inv n J (loop n J settleBy name k s)
+    ∀ k s, Inv n J s → Inv n J (loop n J settleBy clash k s)
   | 0, _, h => h
   | k + 1, s, h => by
     simp only [loop]
@@ -255,7 +415,8 @@ private theorem loop_inv (hs : Settles settleBy) :
     · exact h
 
 private theorem loop_ends (hs : Settles settleBy) :
-    ∀ k s, Inv n J s → measure n s < k → step n J settleBy name (loop n J settleBy name k s) = none
+    ∀ k s, Inv n J s → measure n s < k →
+      step n J settleBy clash (loop n J settleBy clash k s) = none
   | 0, _, _, hm => absurd hm (by omega)
   | k + 1, s, h, hm => by
     simp only [loop]
@@ -269,7 +430,8 @@ private theorem init_inv : Inv n J State.init :=
     simp [State.init, State.first, getAt] at h⟩
 
 /-- Claiming ends: after `judge`'s rounds, no round is left. -/
-theorem claims_end (hs : Settles settleBy) : step n J settleBy name (judge n J settleBy name) = none := by
+theorem claims_end (hs : Settles settleBy) :
+    step n J settleBy clash (judge n J settleBy clash) = none := by
   apply loop_ends hs _ _ init_inv
   have h1 : ShrinkSettle.count n (fun i => !State.init.first i) ≤ n := by
     unfold ShrinkSettle.count; exact Nat.le_trans (List.length_filter_le _ _) (by simp)
@@ -277,74 +439,72 @@ theorem claims_end (hs : Settles settleBy) : step n J settleBy name (judge n J s
     unfold ShrinkSettle.count; exact Nat.le_trans (List.length_filter_le _ _) (by simp)
   simp only [measure]; omega
 
-private theorem before_total (first : Fix) {i j : Nat} (h : i ≠ j) : before first i j ∨ before first j i := by
-  simp only [before]
-  cases hi : first i <;> cases hj : first j <;> simp <;> omega
-
 /-- The end: no fix loses, and no loser is left to release. -/
-private theorem step_none {s : State} (e : step n J settleBy name s = none) :
-    (List.range n).any (loses n name (s.standing J settleBy) s.first) = false ∧
+private theorem step_none {s : State} (e : step n J settleBy clash s = none) :
+    (claimPass n clash (s.standing J settleBy) s.first).2 = [] ∧
     (List.range n).find? (fun i => s.lost i && !s.first i &&
-      free n name (s.standing J settleBy) i) = none := by
+      free n clash (s.standing J settleBy) i) = none := by
   simp only [step] at e
   split at e
   · cases e
   · rename_i hno
-    refine ⟨by simpa [State.standing] using hno, ?_⟩
+    have hemp : (claimPass n clash (s.standing J settleBy) s.first).2 = [] := by
+      have : (claimPass n clash (s.standing J settleBy) s.first).2.isEmpty = true := by
+        simpa [State.standing] using hno
+      exact List.isEmpty_iff.mp this
+    refine ⟨hemp, ?_⟩
     split at e
     · cases e
     · assumption
 
-/-- The fixes that stand at the end: no two lower to one name. -/
-theorem applied_never_share_a_name (hs : Settles settleBy) {i j : Nat} (hi : i < n) (hj : j < n)
-    (hij : i ≠ j)
-    (hfi : (judge n J settleBy name).standing J settleBy i)
-    (hfj : (judge n J settleBy name).standing J settleBy j) :
-    clash name i j = false := by
-  have hend := claims_end (n := n) (J := J) (name := name) hs
-  generalize judge n J settleBy name = s at hend hfi hfj
+/-- The fixes that stand at the end: no two distinct fixes clash, for any symmetric clash
+relation (transitive or non-transitive). -/
+theorem applied_never_share_a_name (hs : Settles settleBy) (hsym : Symm clash)
+    {i j : Nat} (hi : i < n) (hj : j < n) (hij : i ≠ j)
+    (hfi : (judge n J settleBy clash).standing J settleBy i)
+    (hfj : (judge n J settleBy clash).standing J settleBy j) :
+    clash i j = false := by
+  have hend := claims_end (n := n) (J := J) (clash := clash) hs
+  generalize judge n J settleBy clash = s at hend hfi hfj
   have hno := (step_none hend).1
-  rw [Bool.eq_false_iff] at hno
-  cases hc : clash name i j
-  · rfl
-  · exfalso
-    have hc' : clash name j i = true := by
-      simp only [clash] at hc ⊢
-      cases hn : name i <;> simp [hn] at hc
-      simp [hc]
-    apply hno
-    rw [List.any_eq_true]
-    rcases before_total s.first hij with hb | hb
-    · exact ⟨j, List.mem_range.mpr hj, by
-        simp only [loses, hfj, Bool.true_and, List.any_eq_true, Bool.and_eq_true]
-        exact ⟨i, List.mem_range.mpr hi, ⟨hfi, hb⟩, hc⟩⟩
-    · exact ⟨i, List.mem_range.mpr hi, by
-        simp only [loses, hfi, Bool.true_and, List.any_eq_true, Bool.and_eq_true]
-        exact ⟨j, List.mem_range.mpr hj, ⟨hfj, hb⟩, hc'⟩⟩
+  have hinv := claimFold_inv hsym (s.standing J settleBy) (order n s.first) [] []
+    (by simp) (by simp) (by simp)
+  have hmi : i ∈ (claimPass n clash (s.standing J settleBy) s.first).1 := by
+    rcases claimFold_mem_ord (s.standing J settleBy) (order n s.first) [] [] i
+        (mem_order_iff.mpr hi) hfi with h | h
+    · exact h
+    · rw [show (claimFold clash (s.standing J settleBy) (order n s.first) ([], [])).2 = [] from hno] at h
+      exact absurd h (by simp)
+  have hmj : j ∈ (claimPass n clash (s.standing J settleBy) s.first).1 := by
+    rcases claimFold_mem_ord (s.standing J settleBy) (order n s.first) [] [] j
+        (mem_order_iff.mpr hj) hfj with h | h
+    · exact h
+    · rw [show (claimFold clash (s.standing J settleBy) (order n s.first) ([], [])).2 = [] from hno] at h
+      exact absurd h (by simp)
+  exact hinv.2.2 i hmi j hmj hij
 
-/-- Every loser never released has its name taken by a fix that stands. The next run, with
-that fix applied, finds the name declared, and its rename guard withholds the loser too. -/
+/-- Every loser never released clashes with a fix that stands. The next run, with that fix
+applied, finds the name taken on package scope or on a shared holder, and its rename guard
+withholds the loser too. -/
 theorem second_run_keeps_losers (hs : Settles settleBy) (hJ : Within n J) {i : Nat}
-    (hl : (judge n J settleBy name).lost i) (hf : (judge n J settleBy name).first i = false) :
-    free n name ((judge n J settleBy name).standing J settleBy) i = false := by
-  have hinv := loop_inv (n := n) (J := J) (name := name) hs (3 * n + 1) State.init init_inv
-  have hend := claims_end (n := n) (J := J) (name := name) hs
+    (hl : (judge n J settleBy clash).lost i) (hf : (judge n J settleBy clash).first i = false) :
+    free n clash ((judge n J settleBy clash).standing J settleBy) i = false := by
+  have hinv := loop_inv (n := n) (J := J) (clash := clash) hs (3 * n + 1) State.init init_inv
+  have hend := claims_end (n := n) (J := J) (clash := clash) hs
   have hin : i < n := hJ i (hinv.1 i hl)
   simp only [judge] at hl hf hend ⊢
-  generalize loop n J settleBy name (3 * n + 1) State.init = s at hend hl hf ⊢
+  generalize loop n J settleBy clash (3 * n + 1) State.init = s at hend hl hf ⊢
   have := List.find?_eq_none.mp (step_none hend).2 i (List.mem_range.mpr hin)
   simpa [hl, hf] using this
 
 end Loop
 
-/-! ## Rejected rules of the claims
-
-Two fixes, 0 and 1, that lower to one name. -/
+/-! ## Rejected rules of the claims -/
 
 section Rejected
 
-/-- Both lower to one name. -/
-def oneName : Nat → Option Nat := fun _ => some 0
+/-- Two fixes, 0 and 1, that clash with each other. -/
+def oneClash : Nat → Nat → Bool := fun i j => i != j
 
 /-- 0 and 1 stand only together: each hands out the other. -/
 def together : Fix → List Bool := fun S => tab 2 fun i => S 0 && S 1 && S i
@@ -353,13 +513,14 @@ def together : Fix → List Bool := fun S => tab 2 fun i => S 0 && S 1 && S i
 def needsOne : Fix → List Bool := fun S => tab 2 fun i => if i == 0 then S 0 && S 1 else S i
 
 /-- A loop that releases a loser whenever its name is free, released before or not. -/
-def stepAgain (n : Nat) (J : Fix) (settleBy : Fix → List Bool) (name : Nat → Option Nat)
+def stepAgain (n : Nat) (J : Fix) (settleBy : Fix → List Bool) (clash : Nat → Nat → Bool)
     (s : State) : Option State :=
   let FL := settleBy fun i => J i && !s.lost i
-  if (List.range n).any (loses n name (getAt FL) s.first) then
-    some ⟨tab n fun i => s.lost i || loses n name (getAt FL) s.first i, s.firstL⟩
+  let pass := claimPass n clash (getAt FL) s.first
+  if !pass.2.isEmpty then
+    some ⟨tab n fun i => s.lost i || pass.2.contains i, s.firstL⟩
   else
-    match (List.range n).find? fun i => s.lost i && free n name (getAt FL) i with
+    match (List.range n).find? fun i => s.lost i && free n clash (getAt FL) i with
     | some i => some ⟨tab n fun j => s.lost j && j != i, tab n fun j => s.first j || j == i⟩
     | none => none
 
@@ -369,16 +530,62 @@ theorem release_twice_rule_rejected :
     let J : Fix := fun i => decide (i < 2)
     let s : State := ⟨[false, true], [true, true]⟩
     let s' : State := ⟨[false, false], [true, true]⟩
-    stepAgain 2 J together oneName s = some s' ∧ stepAgain 2 J together oneName s' = some s := by
+    stepAgain 2 J together oneClash s = some s' ∧ stepAgain 2 J together oneClash s' = some s := by
   decide
 
 /-- Never releasing a loser misses a fix: 1 loses to 0, and 0 then falls, since it stands only
 with 1. Released, 1 stands, as Go fixes it. -/
 theorem no_release_rule_rejected :
     let J : Fix := fun i => decide (i < 2)
-    let s := judge 2 J needsOne oneName
+    let s := judge 2 J needsOne oneClash
     s.standing J needsOne 1 = true ∧
     (getAt (needsOne fun i => J i && !getAt [false, true] i)) 1 = false := by
+  decide
+
+/-- Non-transitive clash chain: 0 clashes with 1, 1 clashes with 2, and 0 does not clash with 2
+(for example `type ID`, `type Id` embedded in `AB`, and `func (B) ID() ID` with `B` embedded in
+`AB`). -/
+def chainClash (i j : Nat) : Bool :=
+  (i == 0 && j == 1) || (i == 1 && j == 0) || (i == 1 && j == 2) || (i == 2 && j == 1)
+
+/-- 0 stands only with 2 (method 2 returns type 0). -/
+def needsTwo : Fix → List Bool := fun S => tab 3 fun i => if i == 0 then S 0 && S 2 else S i
+
+/-- Non-greedy `loses`: a fix loses whenever *any* earlier standing fix clashes with it, even if
+that earlier fix itself lost. Valid only for transitive clash relations. -/
+def beforeAll (first : Fix) (j i : Nat) : Bool :=
+  (first j && !first i) || (first j == first i && j < i)
+
+def losesAllStanding (n : Nat) (clash : Nat → Nat → Bool) (F first : Fix) (i : Nat) : Bool :=
+  F i && (List.range n).any fun j => F j && beforeAll first j i && clash j i
+
+def stepAllStanding (n : Nat) (J : Fix) (settleBy : Fix → List Bool) (clash : Nat → Nat → Bool)
+    (s : State) : Option State :=
+  let FL := settleBy fun i => J i && !s.lost i
+  if (List.range n).any (losesAllStanding n clash (getAt FL) s.first) then
+    some ⟨tab n fun i => s.lost i || losesAllStanding n clash (getAt FL) s.first i, s.firstL⟩
+  else
+    match (List.range n).find? fun i => s.lost i && !s.first i && free n clash (getAt FL) i with
+    | some i => some ⟨tab n fun j => s.lost j && j != i, tab n fun j => s.first j || j == i⟩
+    | none => none
+
+def loopAllStanding (n : Nat) (J : Fix) (settleBy : Fix → List Bool) (clash : Nat → Nat → Bool) :
+    Nat → State → State
+  | 0, s => s
+  | k + 1, s =>
+    match stepAllStanding n J settleBy clash s with
+    | some s' => loopAllStanding n J settleBy clash k s'
+    | none => s
+
+/-- Under a non-transitive clash, checking all earlier standing fixes makes 2 wrongly lose to 1
+even though 1 already lost to 0; 2 keeping its name then drops 0 during settling, leaving only
+`{1}` fixed, whereas Go's greedy claiming fixes `{0, 2}`. -/
+theorem all_standing_loses_rule_rejected :
+    let J : Fix := fun i => decide (i < 3)
+    let greedy := judge 3 J needsTwo chainClash
+    let nonGreedy := loopAllStanding 3 J needsTwo chainClash 10 State.init
+    tab 3 (greedy.standing J needsTwo) = [true, false, true] ∧
+    tab 3 (nonGreedy.standing J needsTwo) = [false, true, false] := by
   decide
 
 end Rejected
@@ -386,30 +593,45 @@ end Rejected
 /-! ## The package, judged twice -/
 
 /-- A declaration of a row: its place in the graph, whether judging it on its own leaves it
-fixable, and the name its fix claims at package scope, by class (`none` for a method, whose
-name no other fix of the row shares). -/
+fixable, its package-scope name class (`none` for a method), its member name class (`some c` for
+types and clashing methods), and the holder types that embed or promote it (`holds`). -/
 structure Node where
   decl : ShrinkSettle.Decl
   judged : Bool
   name : Option Nat
+  memberName : Option Nat := none
+  holds : List Nat := []
   deriving DecidableEq, Repr
 
 abbrev Row := List Node
 
 def Row.pkg (r : Row) : ShrinkSettle.Pkg := r.map (·.decl)
 
-def Row.name (r : Row) (i : Nat) : Option Nat := r[i]?.bind (·.name)
+/-- Two distinct declarations clash when they claim the same package-scope name, or the same
+member name on any common holder type (matching `renameClaims.free` in
+`internal/shrink/rename.go`). -/
+def Row.clash (r : Row) (i j : Nat) : Bool :=
+  if i == j then false
+  else match r[i]?, r[j]? with
+  | some a, some b =>
+    (match a.name, b.name with
+     | some ka, some kb => ka == kb
+     | _, _ => false) ||
+    (match a.memberName, b.memberName with
+     | some ma, some mb => ma == mb && a.holds.any (b.holds.contains ·)
+     | _, _ => false)
+  | _, _ => false
 
-/-- A value of a const set that another package uses, or whose type another package uses,
-leaves the set alone: no value of it has a verdict (`judgeSets`). -/
+/-- A value of a const block that another package uses, or whose type another package uses,
+leaves that const block alone: no value of it has a verdict (`judgeSets`). -/
 def Row.alone (r : Row) (i : Nat) : Bool :=
   match r[i]? with
   | some nd =>
     match nd.decl.kind, nd.decl.set with
     | .value, some s =>
-      (r[s]?.map (·.decl.outside)).getD false ||
+      (r[s.typ]?.map (·.decl.outside)).getD false ||
         (List.range r.length).any fun e =>
-          (r[e]?.map fun m => m.decl.set == some s && m.decl.outside).getD false
+          (r[e]?.map fun m => m.decl.set.any (·.id == s.id) && m.decl.outside).getD false
     | _, _ => false
   | none => false
 
@@ -438,16 +660,16 @@ structure Outcome where
   standing : Fix
 
 def Run.outcome (R : Run) (r : Row) : Outcome :=
-  let s := judge r.length (R.J r) (R.settleBy r) r.name
+  let s := judge r.length (R.J r) (R.settleBy r) r.clash
   ⟨s, getAt (R.settleBy r fun i => R.J r i && !s.lost i)⟩
 
-/-- What settling found used: a type another package's roots reach, or a value of a set whose
-type is used. Such a declaration is not reported. -/
+/-- What settling found used: a type another package's roots reach, or a value of a const block
+whose type is used. Such a declaration is not reported. -/
 def Run.used (R : Run) (r : Row) (o : Outcome) (i : Nat) : Bool :=
   let U := R.X.union o.standing
   match r.pkg.kind i, (r[i]?.bind (·.decl.set)) with
   | some .type, _ => ShrinkSettle.used r.pkg U i
-  | some .value, some s => ShrinkSettle.used r.pkg U s
+  | some .value, some s => ShrinkSettle.used r.pkg U s.typ
   | _, _ => false
 
 /-- What one run says of a declaration. -/
@@ -471,7 +693,7 @@ def Run.status (R : Run) (r : Row) (o : Outcome) (i : Nat) : Status :=
   if R.X i then .gone
   else if !r.candidate i || R.used r o i then .silent
   else if o.standing i then .fix
-  else if o.state.lost i || (R.J r i && !free r.length r.name o.standing i) ||
+  else if o.state.lost i || (R.J r i && !free r.length r.clash o.standing i) ||
       (R.taken i && r.judgedIn R.X i) then .taken
   else if R.J r i then (if r.pkg.isType i then .kept else .sibling)
   else .base
@@ -480,9 +702,9 @@ def Run.status (R : Run) (r : Row) (o : Outcome) (i : Nat) : Status :=
 def first : Run := ⟨fun _ => false, fun _ => false⟩
 
 /-- The second run, with the fixes `F` of the first applied: each is unexported, and the
-rename guard finds its new name declared. -/
+rename guard finds its new name declared (at package scope or on a shared holder). -/
 def second (r : Row) (F : Fix) : Run :=
-  ⟨F, getAt (tab r.length fun i => !free r.length r.name F i)⟩
+  ⟨F, getAt (tab r.length fun i => !free r.length r.clash F i)⟩
 
 /-- Both runs. -/
 def Row.judge (r : Row) : List Status × List Status :=
@@ -499,12 +721,44 @@ private theorem run_J_within (R : Run) (r : Row) : Within r.length (R.J r) := by
   | none => simp [hr] at h1
   | some _ => exact (List.getElem?_eq_some_iff.mp hr).1
 
-/-- Where every loser of the first run has its name taken by a fix that stands,
+/-- `Row.clash` is symmetric, so all Loop theorems apply to it. -/
+theorem row_clash_symm (r : Row) : Symm r.clash := by
+  intro i j
+  unfold Row.clash
+  by_cases hij : i = j
+  · subst hij; simp
+  · have hji : j ≠ i := Ne.symm hij
+    simp only [beq_false_of_ne hij, beq_false_of_ne hji, Bool.false_eq_true, ite_false]
+    cases hi : r[i]? <;> cases hj : r[j]? <;> try rfl
+    rename_i a b
+    have h1 : (match a.name, b.name with | some ka, some kb => ka == kb | _, _ => false) =
+        (match b.name, a.name with | some ka, some kb => ka == kb | _, _ => false) := by
+      cases a.name <;> cases b.name <;> try rfl
+      rw [Bool.eq_iff_iff]; simp only [beq_iff_eq]; exact eq_comm
+    have h2 : (match a.memberName, b.memberName with
+          | some ma, some mb => ma == mb && a.holds.any (b.holds.contains ·)
+          | _, _ => false) =
+        (match b.memberName, a.memberName with
+          | some ma, some mb => ma == mb && b.holds.any (a.holds.contains ·)
+          | _, _ => false) := by
+      cases a.memberName <;> cases b.memberName <;> try rfl
+      rename_i ma mb
+      by_cases hm : ma = mb
+      · subst hm
+        simp only [beq_self_eq_true, Bool.true_and]
+        rw [Bool.eq_iff_iff]
+        simp only [List.any_eq_true, List.contains_iff_mem]
+        exact ⟨fun ⟨h, ha, hb⟩ => ⟨h, hb, ha⟩, fun ⟨h, hb, ha⟩ => ⟨h, ha, hb⟩⟩
+      · simp [beq_false_of_ne hm, beq_false_of_ne (Ne.symm hm)]
+    dsimp only
+    rw [h1, h2]
+
+/-- Where every loser of the first run clashes with a fix that stands,
 the second run fixes nothing further and reads every declaration as the first did,
 with each applied fix `.gone`. -/
 theorem second_run_agrees (r : Row)
     (hL : ∀ i, (first.outcome r).state.lost i = true →
-      free r.length r.name (first.outcome r).standing i = false) :
+      free r.length r.clash (first.outcome r).standing i = false) :
     let o₁ := first.outcome r
     let R₂ := second r o₁.standing
     let o₂ := R₂.outcome r
@@ -582,23 +836,21 @@ theorem second_run_agrees (r : Row)
       have hnot := (Bool.and_eq_true_iff.mp (hJ₂sub c (hSJ c (hGsub c hgc)))).2
       simp [hf1] at hnot
   -- The second run stops on its first step from State.init.
-  have hStep₂ : step r.length J₂ (R₂.settleBy r) r.name State.init = none := by
+  have hStep₂ : step r.length J₂ (R₂.settleBy r) r.clash State.init = none := by
     have hfl : ∀ i, getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i) i = false :=
       hSettle₂_empty _ (fun i hi => (Bool.and_eq_true_iff.mp hi).1)
-    have hno : (List.range r.length).any
-        (loses r.length r.name (getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i)) State.init.first) = false := by
-      rw [List.any_eq_false]
-      intro i _
-      simp [loses, hfl i]
+    have hpass : claimPass r.length r.clash
+        (getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i)) State.init.first = ([], []) :=
+      claimFold_empty_of_false _ hfl _
     have hfind : (List.range r.length).find? (fun i =>
         State.init.lost i && !State.init.first i &&
-        free r.length r.name (getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i)) i) = none := by
+        free r.length r.clash (getAt (R₂.settleBy r fun i => J₂ i && !State.init.lost i)) i) = none := by
       rw [List.find?_eq_none]
       intro i _
       simp [State.init, State.lost, getAt]
-    simp only [step, hno, Bool.false_eq_true, ite_false, hfind]
+    simp only [step, hpass, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false, hfind]
   have hState₂ : o₂.state = State.init := by
-    change loop r.length J₂ (R₂.settleBy r) r.name (3 * r.length + 1) State.init = State.init
+    change loop r.length J₂ (R₂.settleBy r) r.clash (3 * r.length + 1) State.init = State.init
     simp [loop, hStep₂]
   have hStand₂ : ∀ i, o₂.standing i = false := by
     intro i
@@ -689,23 +941,23 @@ theorem second_run_agrees (r : Row)
     simp only [hne, Bool.false_eq_true, ite_false]
     have hLost₂ : o₂.state.lost i = false := by
       rw [hState₂]; simp [State.init, State.lost, getAt]
-    have hFree₂ : free r.length r.name o₂.standing i = true := by
+    have hFree₂ : free r.length r.clash o₂.standing i = true := by
       simp only [free, Bool.not_eq_true', List.any_eq_false]
       intro j _
       simp [hStand₂ j]
-    have hTaken₂ : R₂.taken i = !free r.length r.name F₁ i := by
+    have hTaken₂ : R₂.taken i = !free r.length r.clash F₁ i := by
       simp [R₂, second, getAt_tab, hin, F₁]
     have hJudged₂ : r.judgedIn F₁ i = J₁ i := by
       simp [J₁, first, Run.J, Row.judgedIn, hfi]
     have hTakenEq :
-        (L₁ i || (J₁ i && !free r.length r.name F₁ i)) =
+        (L₁ i || (J₁ i && !free r.length r.clash F₁ i)) =
         (R₂.taken i && r.judgedIn F₁ i) := by
       rw [hTaken₂, hJudged₂]
       cases hl : L₁ i with
       | false => simp [Bool.and_comm]
       | true =>
         have hJ₁i : J₁ i = true := hInv₁.1 i hl
-        have hfree : free r.length r.name F₁ i = false := hL i hl
+        have hfree : free r.length r.clash F₁ i = false := hL i hl
         simp [hJ₁i, hfree]
     have hX₁ : first.X i = false := rfl
     have hX₂ : R₂.X i = false := hF₁i
@@ -719,7 +971,7 @@ theorem second_run_agrees (r : Row)
     · change (if (R₂.taken i && r.judgedIn F₁ i) = true then Status.taken
           else if R₂.J r i = true then (if r.pkg.isType i = true then Status.kept else Status.sibling)
           else Status.base) =
-        (if (L₁ i || (J₁ i && !free r.length r.name F₁ i)) = true then Status.taken
+        (if (L₁ i || (J₁ i && !free r.length r.clash F₁ i)) = true then Status.taken
           else if J₁ i = true then (if r.pkg.isType i = true then Status.kept else Status.sibling)
           else Status.base)
       rw [← hTakenEq]
@@ -732,8 +984,8 @@ theorem second_run_agrees (r : Row)
           cases hj : J₁ i with
           | false => simp
           | true =>
-            have hfr : free r.length r.name F₁ i = true := by
-              cases hff : free r.length r.name F₁ i
+            have hfr : free r.length r.clash F₁ i = true := by
+              cases hff : free r.length r.clash F₁ i
               · exfalso
                 apply hnotTaken
                 simp [hj, hff]
@@ -744,10 +996,11 @@ theorem second_run_agrees (r : Row)
 /-! ## The table the differential test reads
 
 Rows drawn from a fixed linear congruential sequence, so the table is the same on every run:
-two to four types and funcs at package scope, a method on half the types, a const set of two
-values on a third of the rows, edges drawn among them, and each fix's name from one of six
-classes, so that names clash often. Each declaration is judged fixable, withheld before
-settling, or (at package scope) used by another package. -/
+two to four types and funcs at package scope, a method on half the types, up to two unexported
+holder structs embedding adjacent pairs of types (producing non-transitive member and embedded-type
+clashes), one or two const blocks of two values on a third of the rows (exercising independent
+const blocks for the same type), edges drawn among them, and each fix's name from one of six
+classes, so that names clash often. -/
 
 /-- A draw: the next state and a number below `k`. -/
 def draw (x k : Nat) : Nat × Nat :=
@@ -773,10 +1026,27 @@ def genRow (x : Nat) : Row :=
   let (x, hasMethod) := drawList x types.length fun x => let (x, k) := draw x 2; (x, k == 0)
   let owners := (types.zip hasMethod).filterMap fun (t, h) => if h then some t else none
   let nm := owners.length
+  -- Up to two holder structs embedding (types[0], types[1]) and (types[1], types[2]) so that
+  -- member and embedded-type clashes can form non-transitive chains.
+  let (x, h0Draw) := draw x 2
+  let (x, h1Draw) := draw x 2
+  let holderPairs : List (Nat × Nat × Nat) :=
+    (match types[0]?, types[1]? with
+     | some t0, some t1 => if h0Draw == 0 then [(np, t0, t1)] else []
+     | _, _ => []) ++
+    (match types[1]?, types[2]? with
+     | some t1, some t2 => if h1Draw == 0 then [(np + 1, t1, t2)] else []
+     | _, _ => [])
+  let holdersOf (t : Nat) : List Nat :=
+    holderPairs.filterMap fun (hid, a, b) => if a == t || b == t then some hid else none
   let (x, setDraw) := draw x 3
+  let (x, setDraw2) := draw x 2
   let (x, setPick) := draw x (max types.length 1)
   let setType := if setDraw == 0 && !types.isEmpty then types[setPick]? else none
-  let nv := if setType.isSome then 2 else 0
+  let nBlocks := match setType with
+    | some _ => if setDraw2 == 0 then 2 else 1
+    | none => 0
+  let nv := 2 * nBlocks
   let (x, funcEdges) := drawList x np fun x =>
     drawList x types.length fun x => let (x, k) := draw x 5; (x, decide (k < 2))
   let (x, methodEdges) := drawList x nm fun x =>
@@ -785,8 +1055,9 @@ def genRow (x : Nat) : Row :=
   let (x, pkgStates) := drawList x np fun x => draw x 4
   let (x, methodStates) := drawList x nm fun x => draw x 10
   let (x, valueStates) := drawList x nv fun x => draw x 8
-  let (_, classes) := drawList x (np + nv) fun x => draw x 6
-  -- At most three fixes of one class, the spellings a class has.
+  let (x, classes) := drawList x (np + nv) fun x => draw x 6
+  let (_, methodClasses) := drawList x nm fun x => draw x 6
+  -- At most three package-scope fixes of one class, the spellings a class has.
   let capped := classes.foldl (fun (acc : List Nat) c =>
     let c' := ((List.range 6).map fun d => (c + d) % 6).find? (fun c => acc.count c < 3) |>.getD c
     acc ++ [c']) []
@@ -796,15 +1067,36 @@ def genRow (x : Nat) : Row :=
     let edges := if kind == .type then
         (List.range nm).filterMap fun m => if owners[m]? == some i then some (np + m) else none
       else pick (funcEdges[i]?.getD [])
-    ⟨⟨kind, st == 3, edges, none⟩, st < 2, capped[i]?⟩
+    let cls := capped[i]?
+    let hs := if kind == .type then holdersOf i else []
+    ⟨⟨kind, st == 3, edges, none⟩, st < 2, cls, if kind == .type then cls else none, hs⟩
   let methodNodes : List Node := (List.range nm).map fun m =>
-    ⟨⟨.method, false, pick (methodEdges[m]?.getD []), none⟩, (methodStates[m]?.getD 0) < 7, none⟩
+    let j := (methodStates[m]?.getD 0) < 7
+    let o := owners[m]?.getD 0
+    let mcls := if j then methodClasses[m]? else none
+    let hs := if j then o :: holdersOf o else []
+    ⟨⟨.method, false, pick (methodEdges[m]?.getD []), none⟩, j, none, mcls, hs⟩
   let valueNodes : List Node := (List.range nv).map fun v =>
     let st := valueStates[v]?.getD 0
-    ⟨⟨.value, st ≥ 7, setType.toList, setType⟩, st < 5, capped[np + v]?⟩
+    let cs := setType.map fun t => (⟨v / 2, t⟩ : ConstSet)
+    ⟨⟨.value, st ≥ 7, setType.toList, cs⟩, st < 5, capped[np + v]?, none, []⟩
   pkgNodes ++ methodNodes ++ valueNodes
 
-/-- 600 rows. -/
-def table : List Row := (List.range 600).map fun k => genRow (7919 * k + 1)
+/-- A deterministic 5-declaration witness where non-transitive holder clashes interact with
+settling feedback: `0` (type `Ids`) clashes with `3` (method `Urls.Ids`) on holder `3`, `3`
+clashes with `4` (method `Ips.Ids() Ids`) on holder `4`, and `0` and `4` do not clash. Under
+greedy claiming, `0` and `4` both fix and `3` is taken; recording losing claims would spuriously
+lose `4` in round 1, causing kept type `2` (`Ips`) to carry `0` through `4` and flipping the
+final outcome. -/
+def greedyFeedbackRow : Row := [
+  ⟨⟨.type, false, [], none⟩, true, some 0, some 0, [3]⟩,
+  ⟨⟨.type, false, [3], none⟩, true, some 1, some 1, [3, 4]⟩,
+  ⟨⟨.type, false, [4], none⟩, false, some 2, some 2, [4]⟩,
+  ⟨⟨.method, false, [], none⟩, true, none, some 0, [1, 3, 4]⟩,
+  ⟨⟨.method, false, [0], none⟩, true, none, some 0, [2, 4]⟩
+]
+
+/-- 600 rows: `greedyFeedbackRow` plus 599 pseudo-random rows. -/
+def table : List Row := greedyFeedbackRow :: (List.range 599).map fun k => genRow (7919 * k + 1)
 
 end Declscope.ShrinkClaim

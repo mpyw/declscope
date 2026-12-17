@@ -9,50 +9,25 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 status=0
-# Prints a Lean file with its comments and string contents blanked, and
-# its lines kept, so prose may name what the check below bans.
-code_of() {
-    perl -0777 -ne '
-        my ($out, $depth, $i, $n) = ("", 0, 0, length);
-        while ($i < $n) {
-            my $two = substr($_, $i, 2);
-            my $c = substr($_, $i, 1);
-            if ($depth == 0 && $two eq "--") {
-                my $j = index($_, "\n", $i);
-                $j = $n if $j < 0;
-                $out .= " " x ($j - $i);
-                $i = $j;
-            } elsif ($two eq "/-") {
-                $depth++;
-                $out .= "  ";
-                $i += 2;
-            } elsif ($depth > 0 && $two eq "-/") {
-                $depth--;
-                $out .= "  ";
-                $i += 2;
-            } elsif ($depth == 0 && $c eq "r" && ($i == 0 || substr($_, $i - 1, 1) !~ /[\w.\x27]/) && substr($_, $i) =~ /^r(#*)"/) {
-                my $close = "\"" . $1;
-                my $j = index($_, $close, $i + 2 + length $1);
-                $j = $n if $j < 0;
-                (my $s = substr($_, $i, $j - $i)) =~ s/[^\n]/ /g;
-                $out .= $s . (" " x length $close);
-                $i = $j + length $close;
-            } elsif ($depth == 0 && $c eq "\x27" && ($i == 0 || substr($_, $i - 1, 1) !~ /[\w.\x27]/) && substr($_, $i) =~ /^(\x27(?:\\.|[^\\\x27\n])\x27)/) {
-                $out .= " " x length $1;
-                $i += length $1;
-            } elsif ($depth == 0 && $c eq "\"") {
-                my $j = $i + 1;
-                $j += substr($_, $j, 1) eq "\\" ? 2 : 1 while $j < $n && substr($_, $j, 1) ne "\"";
-                (my $s = substr($_, $i + 1, $j - $i - 1)) =~ s/[^\n]/ /g;
-                $out .= "\"$s\"";
-                $i = $j + 1;
-            } else {
-                $out .= ($depth > 0 && $c ne "\n") ? " " : $c;
-                $i++;
-            }
-        }
-        print $out;' "$1"
-}
+# shellcheck source=code_of.sh
+source ./code_of.sh
+
+# Sanity-check code_of on literals and nested comments so scanner regressions
+# fail loudly rather than silently dropping theorems or banned constructs.
+scanner_sample=$(cat <<'EOF'
+def q : Char := '"'
+def r : String := r#"not " a comment -- /- "#
+def e : String := "escaped \" quote"
+/- outer /- theorem hidden_in_comment : True := trivial -/ still comment -/
+theorem visible_after_literals : True := trivial
+def z : Char := '"'
+EOF
+)
+scanner_out=$(code_of <<<"$scanner_sample")
+if ! grep -qx 'theorem visible_after_literals : True := trivial' <<<"$scanner_out" || grep -q 'hidden_in_comment' <<<"$scanner_out"; then
+    echo "verify.sh: code_of self-check failed" >&2
+    exit 1
+fi
 
 while read -r f; do
     module=$(sed -e 's|/|.|g' -e 's|\.lean$||' <<<"$f")

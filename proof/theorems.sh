@@ -8,15 +8,19 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# shellcheck source=code_of.sh
+source ./code_of.sh
+
 body="(private )?theorem [A-Za-z_0-9'.]+"
 strict="^$body"
 loose="^[[:space:]]*(@\[[^]]*\][[:space:]]*)?((private|protected|noncomputable|nonrec)[[:space:]]+)*theorem[[:space:]]"
 
 find Declscope -name '*.lean' | sort | while read -r f; do
-    if grep -nE "$loose" "$f" | grep -vE "^[0-9]+:$body"; then
+    code=$(code_of "$f")
+    if grep -nE "$loose" <<<"$code" | grep -vE "^[0-9]+:$body"; then
         echo "theorems.sh: $f declares a theorem in a form this script can't list; write it as 'theorem name' at the start of a line" >&2
         exit 1
     fi
-    ns=$(grep -m1 -oE '^namespace [A-Za-z.]+' "$f" | cut -d' ' -f2 || true)
-    { grep -oE "$strict" "$f" || true; } | awk -v ns="$ns" '$1 == "theorem" {print "#print axioms " ns "." $2}'
+    ns=$(grep -m1 -oE '^namespace [A-Za-z.]+' <<<"$code" | cut -d' ' -f2 || true)
+    { grep -oE "$strict" <<<"$code" || true; } | awk -v ns="$ns" '$1 == "theorem" {print "#print axioms " ns "." $2}'
 done | sort

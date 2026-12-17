@@ -51,6 +51,10 @@ def Declscope.ShrinkClaim.Status.name : ShrinkClaim.Status → String
   | .sibling => "sibling"
   | .taken => "taken"
 
+def constSetJson : Option ShrinkSettle.ConstSet → Json
+  | none => Json.null
+  | some s => Json.mkObj [("id", toJson s.id), ("type", toJson s.typ)]
+
 def shrinkJudgeRow (r : ShrinkClaim.Row) : Json :=
   let (s₁, s₂) := r.judge
   Json.mkObj [
@@ -59,8 +63,10 @@ def shrinkJudgeRow (r : ShrinkClaim.Row) : Json :=
       ("outside", toJson n.decl.outside),
       ("judged", toJson n.judged),
       ("edges", toJson n.decl.edges),
-      ("set", toJson n.decl.set),
-      ("name", toJson n.name)]).toArray),
+      ("set", constSetJson n.decl.set),
+      ("name", toJson n.name),
+      ("memberName", toJson n.memberName),
+      ("holds", toJson n.holds)]).toArray),
     ("first", Json.arr (s₁.map fun s => toJson s.name).toArray),
     ("second", Json.arr (s₂.map fun s => toJson s.name).toArray)]
 
