@@ -1,0 +1,17 @@
+an embedded type's rename ignores an interface asking for the old name
+
+Check: go test -count=1 -run TestRenameSelections ./internal
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..2148f504b89c 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -346,7 +346,7 @@
+ 		// asks for the name, and a type assertion would change its answer.
+ 		// The name is unexported, so only an interface of the package can
+ 		// ask for it.
+-		if len(holders) > 0 && rs.asked[obj.Name()] {
++		if false && len(holders) > 0 && rs.asked[obj.Name()] {
+ 			return false
+ 		}
+ 	default:

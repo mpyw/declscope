@@ -1,0 +1,17 @@
+the deletion looks only at the nearest outer directive
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..9ed833548334 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -576,7 +576,7 @@
+ 				continue
+ 			}
+ 			if _, deleted := r.edit(outer); deleted {
+-				continue
++				break
+ 			}
+ 			// outer survives this run, so deleting s would hand the taker to it.
+ 			if surplusReads && outer.dir.Scope != scope.Private {

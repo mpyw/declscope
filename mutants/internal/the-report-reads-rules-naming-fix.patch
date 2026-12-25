@@ -1,0 +1,19 @@
+the report reads rules.naming.fix
+
+Each gate reads its own switch and no other.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..88ad786a5f95 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -447,7 +447,7 @@
+ // asks something of t, and t's name does not carry its namespace. It reads
+ // neither rules.naming.fix nor another rule's switch.
+ func (c *collection) qualifyFindingFires(pass *analysis.Pass, opts Options, t *target) bool {
+-	if !c.qualifyFindingApplies(pass, opts, t) {
++	if !c.qualifyFindingApplies(pass, opts, t) || !opts.NamingFix {
+ 		return false
+ 	}
+ 	name := t.obj.Name()

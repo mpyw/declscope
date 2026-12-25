@@ -1,0 +1,17 @@
+a member is narrowed beside an excused name on its line
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..c1dd4fd3536e 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -1006,7 +1006,7 @@
+ 	}
+ 	var out []surplusNarrowing
+ 	for _, names := range surplusEntries(c.surplusMembers[typ.obj]) {
+-		if slices.ContainsFunc(names, func(t *target) bool { return !wide(t) }) {
++		if !wide(names[0]) {
+ 			continue
+ 		}
+ 		entry := scope.Private

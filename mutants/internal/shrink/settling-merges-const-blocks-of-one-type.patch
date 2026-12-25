@@ -1,0 +1,34 @@
+settling merges const blocks of one type
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..a8baedb826bf 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -644,10 +644,10 @@
+ 				v.kept, v.f.Withheld, changed = true, "an exported declaration that keeps its name hands it out", true
+ 			}
+ 		}
+-		held := map[*constSet]bool{}
++		held := map[*types.TypeName]bool{}
+ 		for _, v := range vs {
+ 			if v.c.set != nil && !v.fixable() {
+-				held[v.c.set] = true
++				held[v.c.set.typ] = true
+ 			}
+ 		}
+ 		for _, v := range vs {
+@@ -656,7 +656,7 @@
+ 			// judgeSets left the verdict of the type in.
+ 			case byKey[keyOf(r.mod.Fset, v.c.set.typ)].used:
+ 				v.used, changed = true, true
+-			case held[v.c.set] && v.fixable():
++			case held[v.c.set.typ] && v.fixable():
+ 				v.f.Withheld, changed = "another value of its const block keeps its name", true
+ 			}
+ 		}

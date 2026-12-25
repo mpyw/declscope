@@ -1,0 +1,17 @@
+the filter report names the outermost only
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/options.go b/internal/options.go
+index f9ab91c29934..99312dd7fc07 100644
+--- a/internal/options.go
++++ b/internal/options.go
+@@ -187,7 +187,7 @@
+ 	if len(o.Only) == 0 {
+ 		return FilterPattern{}, false
+ 	}
+-	group := o.Only[len(o.Only)-1]
++	group := o.Only[0]
+ 	if len(group) == 0 {
+ 		return FilterPattern{}, false
+ 	}

@@ -1,0 +1,17 @@
+a non-Go file is not checked
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..3d13d26c37c6 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -187,7 +187,7 @@
+ 	// Assembly and cgo name Go symbols from files go/types never reads, so
+ 	// a function an .s file defines or calls would lose its link. Reading
+ 	// them for symbols is rejected: a missed spelling is a broken build.
+-	if c.unseen(pass).nonGo {
++	if false && c.unseen(pass).nonGo {
+ 		return false
+ 	}
+ 	// Another fix in this pass has already taken the name.

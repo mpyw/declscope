@@ -1,0 +1,17 @@
+strict reports under a directive loose reports
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..b4566a4645ce 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -849,7 +849,7 @@
+ 		return n
+ 	}
+ 	wide := func(t *target) bool {
+-		return surplusEnclosed(opts, t) && !leaving[t] && !s.fired[t.boundBy.ScopePos] &&
++		return surplusEnclosed(opts, t) && !leaving[t] &&
+ 			need(t) < t.scope && !t.namedByToolchain(pass.Pkg)
+ 	}
+ 

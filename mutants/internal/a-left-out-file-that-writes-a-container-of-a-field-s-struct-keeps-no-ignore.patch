@@ -1,0 +1,17 @@
+a left-out file that writes a container of a field's struct keeps no ignore
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/subject.go b/internal/subject.go
+index 0622a74a827c..0965c20bd030 100644
+--- a/internal/subject.go
++++ b/internal/subject.go
+@@ -622,7 +622,7 @@
+ 				holders, _ = c.typeSets.Constrained(tn.Type())
+ 				elided = c.typeSets.ElidedConstrained(tn.Type())
+ 			}
+-			holders = append(holders, elided...)
++			_ = elided
+ 			for _, h := range holders {
+ 				st := h.Underlying().(*types.Struct)
+ 				for i := range st.NumFields() {

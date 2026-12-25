@@ -1,0 +1,19 @@
+rules.surplus: off silences boundary
+
+Each gate reads its own switch and no other.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..ab1067a12048 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -129,7 +129,7 @@
+ // is on, and another namespace uses t where its scope does not admit the use
+ // (violations). It is the whole gate, and it reads no other rule's switch.
+ func (c *collection) boundaryFindingFires(opts Options, t *target) bool {
+-	return opts.Boundary.Reports() && len(c.violations(t)) > 0
++	return opts.Boundary.Reports() && opts.Surplus.Reports() && len(c.violations(t)) > 0
+ }
+ 
+ // boundaryFinding words the boundary rule's finding on t, and offers its fix.

@@ -1,0 +1,18 @@
+a left-out file that writes the declaration's name keeps no ignore
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/subject.go b/internal/subject.go
+index 0622a74a827c..b5d54d47edbd 100644
+--- a/internal/subject.go
++++ b/internal/subject.go
+@@ -598,9 +598,6 @@
+ //
+ //declscope:private // the three questions above share it
+ func (c *collection) mayCrossUnseenFrom(pass *analysis.Pass, t *target, names map[string]bool) bool {
+-	if names[t.obj.Name()] {
+-		return true
+-	}
+ 	v, ok := t.obj.(*types.Var)
+ 	if !ok || !v.IsField() || t.ownerObj == nil {
+ 		return false

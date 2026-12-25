@@ -1,0 +1,17 @@
+a directive in an excluded file is not checked
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..9ebbcecc0f0a 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -215,7 +215,7 @@
+ 	if u.all {
+ 		return false
+ 	}
+-	return !u.names[t.obj.Name()] && !u.names[newName] && !u.linknamed[t.obj.Name()]
++	return !u.names[t.obj.Name()] && !u.names[newName]
+ }
+ 
+ // reflected returns every named type whose name reflection could read from

@@ -1,0 +1,19 @@
+a spacing variant is accepted
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/directive/directive.go b/internal/directive/directive.go
+index 65bb216a2f8f..7a28d8980a5b 100644
+--- a/internal/directive/directive.go
++++ b/internal/directive/directive.go
+@@ -559,7 +559,7 @@
+ 		written += " " + arg
+ 	}
+ 	_, isScope := scope.Parse(keyword)
+-	if !strings.Contains(keyword, "(") && (!isScope || !strings.HasPrefix(arg, "(")) {
++	if !strings.Contains(keyword, "(") && (!isScope || !strings.HasPrefix(arg, "(") || arg == "(test)") {
+ 		return "", false
+ 	}
+ 	return fmt.Sprintf("malformed scope directive //declscope:%s: the only scope with a parenthesis is %s, written without spaces",

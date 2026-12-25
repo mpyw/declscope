@@ -1,0 +1,15 @@
+rules.naming.exported is not read
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..365fe6d116f8 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -545,5 +545,5 @@
+ 			return false
+ 		}
+ 	}
+-	return !isExported(t.obj.Name()) || opts.NameExported
++	return !isExported(t.obj.Name())
+ }

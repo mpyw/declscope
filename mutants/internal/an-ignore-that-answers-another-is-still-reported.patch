@@ -1,0 +1,17 @@
+an ignore that answers another is still reported
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/ignore.go b/internal/ignore.go
+index e00a82bbd7d5..485f20e9e744 100644
+--- a/internal/ignore.go
++++ b/internal/ignore.go
+@@ -208,7 +208,7 @@
+ 		c.silencedByFileIgnore(c.fileAt(pass, s.ig.Pos), directive.Problem{Pos: s.ig.Pos, Rule: rule.Unused})
+ 	}
+ 	for _, s := range sites {
+-		if s.used || bySibling[s] {
++		if bySibling[s] {
+ 			continue
+ 		}
+ 		var msg string

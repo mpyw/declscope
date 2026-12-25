@@ -1,0 +1,17 @@
+the deletion counts an unreported outer directive as deleted
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..8c7be7261de9 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -533,7 +533,7 @@
+ 	// A cycle is impossible, since an outer directive is always further out,
+ 	// but a false entry first makes one terminate rather than recurse.
+ 	r.memo[s] = scopesiteRemovalResult{}
+-	if !r.reported[s] || !r.decide(s) {
++	if !r.decide(s) {
+ 		return analysis.TextEdit{}, false
+ 	}
+ 	ed, ok := r.c.scopesiteRemoval(r.pass, s.dir.ScopePos)

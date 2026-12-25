@@ -1,0 +1,21 @@
+settling splits a const set
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..7c2abf1bf99c 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -656,7 +656,7 @@
+ 			// judgeSets left the verdict of the type in.
+ 			case byKey[keyOf(r.mod.Fset, v.c.set.typ)].used:
+ 				v.used, changed = true, true
+-			case held[v.c.set] && v.fixable():
++			case false && held[v.c.set] && v.fixable():
+ 				v.f.Withheld, changed = "another value of its const block keeps its name", true
+ 			}
+ 		}

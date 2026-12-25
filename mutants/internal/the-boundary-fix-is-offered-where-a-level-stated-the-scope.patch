@@ -1,0 +1,17 @@
+the boundary fix is offered where a level stated the scope
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..f15add022359 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -224,7 +224,7 @@
+ 		// which can make it unused. Offering the fix there would produce a
+ 		// diagnostic that did not exist before, so it is withheld at every
+ 		// level that stated private.
+-		return 0, false
++		return scope.Shared, true
+ 	}
+ }
+ 

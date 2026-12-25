@@ -1,0 +1,20 @@
+the Lean port drops graph edges in walk
+
+Check: cd proof && lake build Declscope
+Expect: error: Declscope/ShrinkSettle\.lean:\d+:\d+: Tactic `cases` failed
+
+diff --git a/proof/Declscope/ShrinkSettle.lean b/proof/Declscope/ShrinkSettle.lean
+index 5eb9ba02019b..5be84ccc97ff 100644
+--- a/proof/Declscope/ShrinkSettle.lean
++++ b/proof/Declscope/ShrinkSettle.lean
+@@ -505,9 +505,7 @@
+ /-- One step of the walk from the roots `R` that keep their names: into every type met, and
+ through a method only while it keeps its name. -/
+ @[noinline] def walk (P : Pkg) (U R : Fix) (S : Fix) (b : Nat) : Bool :=
+-  S b || (R b && !U b) ||
+-    ((List.range P.length).any fun a =>
+-      S a && (P[a]?.map (·.edges.contains b)).getD false) && (P.isType b || !U b)
++  S b || (R b && !U b)
+ 
+ def walkL (P : Pkg) (U R : Fix) : Nat → List Bool
+   | 0 => []

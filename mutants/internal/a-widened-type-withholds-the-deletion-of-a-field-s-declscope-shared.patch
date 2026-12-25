@@ -1,0 +1,17 @@
+a widened type withholds the deletion of a field's //declscope:shared
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..83635650af9a 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -562,7 +562,7 @@
+ 		if r.opts.Boundary.Reports() && r.violates(t) {
+ 			return false
+ 		}
+-		if to, ok := r.widened[t.ownerObj]; ok && t.contained && to != s.dir.Scope {
++		if _, ok := r.widened[t.ownerObj]; ok && t.contained {
+ 			return false
+ 		}
+ 		if surplusReads && r.c.ignoreWouldSilence(t, rule.Surplus) {

@@ -1,0 +1,19 @@
+the variant without the tests defers every fix under shared(test)
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..2d2cf09645c7 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -272,7 +272,7 @@
+ 	// files would offer a type's fix without the narrowing, and the driver
+ 	// applies what either variant offers. The test variant, which sees every
+ 	// file, decides those alone.
+-	if c.unseen(pass).all && (t.kind == kindType || t.contained) {
++	if c.unseen(pass).all {
+ 		return false
+ 	}
+ 	return c.boundaryFindingEnclosedOffers(pass, opts)[t]

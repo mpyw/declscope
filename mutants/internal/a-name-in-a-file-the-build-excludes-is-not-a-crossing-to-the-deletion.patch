@@ -1,0 +1,18 @@
+a name in a file the build excludes is not a crossing to the deletion
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..b48c6441c402 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -627,9 +627,6 @@
+ // name it writes counts as such a use unless the scope admits every use that
+ // file could make (mayViolateUnseen).
+ func (r *scopesiteRemovals) violates(t *target) bool {
+-	if r.c.mayViolateUnseen(r.pass, t) {
+-		return true
+-	}
+ 	return len(r.c.violations(t)) > 0
+ }
+ 

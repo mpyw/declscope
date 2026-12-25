@@ -1,0 +1,23 @@
+an interface conversion counts from where the type is declared
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..5c3dda6affe7 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -462,12 +462,6 @@
+ 		// A conversion converts a value, so a type is a satisfier only where
+ 		// a value of it is written. A type written as a type, a receiver or
+ 		// a parameter, is one only as an interface converted to.
+-		if tv.IsType() {
+-			if i, ok := tv.Type.Underlying().(*types.Interface); ok {
+-				interfaces = append(interfaces, i)
+-			}
+-			continue
+-		}
+ 		add(tv.Type)
+ 	}
+ 	for ident, inst := range pass.TypesInfo.Instances {

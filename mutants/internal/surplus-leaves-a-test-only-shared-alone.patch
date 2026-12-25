@@ -1,0 +1,22 @@
+surplus leaves a test-only shared alone
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..364a6966e83f 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -184,7 +184,10 @@
+ 	if reach.nonTest || c.linknamed(s.pass)[t.obj.Name()] {
+ 		uses = append(uses, scope.Use{})
+ 	}
+-	return t.narrowest(uses...)
++	if n := t.narrowest(uses...); n != scope.SharedTest {
++		return n
++	}
++	return scope.Shared
+ }
+ 
+ // computeSurplus judges every //declscope:shared and //declscope:shared(test)

@@ -1,0 +1,16 @@
+a nearer vocabulary replaces the whole map
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..dbfbaef65b0e 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -459,7 +459,6 @@
+ 			return err
+ 		}
+ 		merged := make(map[string][]string, len(opts.Vocabulary)+len(stated))
+-		maps.Copy(merged, opts.Vocabulary)
+ 		for key, words := range stated {
+ 			if len(words) > 0 {
+ 				merged[key] = words

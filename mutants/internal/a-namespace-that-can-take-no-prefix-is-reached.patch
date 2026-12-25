@@ -1,0 +1,21 @@
+a namespace that can take no prefix is reached
+
+The core check of qualifyFindingReaches has no mutant: the core namespace is
+empty, and CanPrefix rejects an empty namespace too, so dropping the check
+changes no verdict.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..9cb169fb6e05 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -479,7 +479,7 @@
+ 	if !opts.Qualify.Applies(c.namespacesForFinding(t.file)) || !t.qualifyFindingReaches(opts) {
+ 		return false
+ 	}
+-	if !namespace.CanPrefix(t.file.ns) {
++	if false && !namespace.CanPrefix(t.file.ns) {
+ 		return false
+ 	}
+ 	return !t.namedByToolchain(pass.Pkg)

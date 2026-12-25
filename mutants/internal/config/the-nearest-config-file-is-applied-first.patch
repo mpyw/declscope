@@ -1,0 +1,16 @@
+the nearest config file is applied first
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..7eacb28f1b1b 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -240,7 +240,6 @@
+ 			found = append(found, path)
+ 		}
+ 	}
+-	slices.Reverse(found)
+ 	return found
+ }
+ 

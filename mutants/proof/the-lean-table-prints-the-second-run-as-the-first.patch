@@ -1,0 +1,17 @@
+the Lean table prints the second run as the first
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/proof/Main.lean b/proof/Main.lean
+index 4e3d6e3381ab..67dae03cd09b 100644
+--- a/proof/Main.lean
++++ b/proof/Main.lean
+@@ -42,7 +42,7 @@
+       ("memberName", toJson n.memberName),
+       ("holds", toJson n.holds)]).toArray),
+     ("first", Json.arr (s₁.map fun s => toJson s.name).toArray),
+-    ("second", Json.arr (s₂.map fun s => toJson s.name).toArray)]
++    ("second", Json.arr (s₁.map fun s => toJson s.name).toArray)]
+ 
+ def main (args : List String) : IO UInt32 := do
+   let out ← IO.getStdout

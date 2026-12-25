@@ -1,0 +1,15 @@
+the filter report counts a path an omit removes
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/options.go b/internal/options.go
+index f9ab91c29934..116b6ff2e3f7 100644
+--- a/internal/options.go
++++ b/internal/options.go
+@@ -203,5 +203,5 @@
+ 		return false
+ 	}
+ 	return filterMatches(o.onlyRE[len(o.onlyRE)-1], path) &&
+-		!filterMatches(o.omitRE, path) && o.Skips(path)
++		o.Skips(path)
+ }

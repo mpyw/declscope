@@ -1,0 +1,17 @@
+strict judges only the declarations that take the directive
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..3ccb2b933e5c 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -209,7 +209,7 @@
+ 		s := c.scopeSite(d)
+ 		s.reached = true
+ 		outer, _ := outerScopeOfScopeSite(opts, name, chain[i+1:])
+-		if d.Scope != outer {
++		if first == nil && d.Scope != outer {
+ 			s.needed = true
+ 		}
+ 		if first != nil {

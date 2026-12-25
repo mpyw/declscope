@@ -1,0 +1,17 @@
+shrink keeps an ignore beside a name every configuration reads
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..ba875f41f2c0 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -775,7 +775,7 @@
+ // from a file under no constraint is known to be seen in every one, and it
+ // settles the matter here.
+ func (r *run) neededWithoutConstrained(c *candidate) bool {
+-	if !r.usedImplicitly(c) || r.ev.everywhere[c.key] {
++	if !r.usedImplicitly(c) {
+ 		return false
+ 	}
+ 	path := c.pkg.PkgPath

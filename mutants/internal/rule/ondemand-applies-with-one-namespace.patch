@@ -1,0 +1,17 @@
+ondemand applies with one namespace
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rule/mode.go b/internal/rule/mode.go
+index f42fa7766c1c..9c369d3f7d16 100644
+--- a/internal/rule/mode.go
++++ b/internal/rule/mode.go
+@@ -47,7 +47,7 @@
+ 	case QualifyModeAlways:
+ 		return true
+ 	case QualifyModeOnDemand:
+-		return namespaces > 1
++		return namespaces >= 1
+ 	default:
+ 		return false
+ 	}

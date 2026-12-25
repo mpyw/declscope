@@ -1,0 +1,21 @@
+settling counts a fixed root as keeping its name
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..b7ad3866bf39 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -721,7 +721,7 @@
+ 	var outside, staying []types.Type
+ 	for _, root := range roots {
+ 		switch {
+-		case fixed[keyOf(fset, root.obj)]:
++		case false && fixed[keyOf(fset, root.obj)]:
+ 		case root.outside:
+ 			outside = append(outside, root.obj.Type())
+ 		default:

@@ -1,0 +1,17 @@
+a pass that cannot read every file judges surplus
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..79b6dd93f439 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -198,7 +198,7 @@
+ // directive alive nor is reported under it.
+ func (c *collection) computeSurplus(pass *analysis.Pass, opts Options) *surplusState {
+ 	s := &surplusState{pass: pass, findings: make(map[*target]string), fired: make(map[token.Pos]bool)}
+-	if !c.surplusSeesEveryFile(pass) {
++	if false && !c.surplusSeesEveryFile(pass) {
+ 		s.blind = true
+ 		return s
+ 	}

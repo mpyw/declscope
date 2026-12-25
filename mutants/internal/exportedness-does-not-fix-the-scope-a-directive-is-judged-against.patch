@@ -1,0 +1,17 @@
+exportedness does not fix the scope a directive is judged against
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..1c3ae2d9a9a3 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -162,7 +162,7 @@
+ 		return d.Scope, true
+ 	}
+ 	if isExported(name) {
+-		return scope.Shared, true
++		return scope.Shared, false
+ 	}
+ 	return opts.Unexported, false
+ }

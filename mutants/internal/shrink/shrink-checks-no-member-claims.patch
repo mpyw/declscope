@@ -1,0 +1,21 @@
+shrink checks no member claims
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/rename.go b/internal/shrink/rename.go
+index 246be4ec7d7f..37acab9f94c1 100644
+--- a/internal/shrink/rename.go
++++ b/internal/shrink/rename.go
+@@ -168,7 +168,7 @@
+ 	}
+ 	if plan.member != nil {
+ 		at := claims.member[plan.member.name]
+-		if slices.ContainsFunc(plan.member.holds, func(t renameTyped) bool { return at[t] }) {
++		if false && slices.ContainsFunc(plan.member.holds, func(t renameTyped) bool { return at[t] }) {
+ 			return false
+ 		}
+ 	}

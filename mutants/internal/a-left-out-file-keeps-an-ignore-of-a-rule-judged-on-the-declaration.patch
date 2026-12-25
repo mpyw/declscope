@@ -1,0 +1,17 @@
+a left-out file keeps an ignore of a rule judged on the declaration
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/ignore.go b/internal/ignore.go
+index e00a82bbd7d5..917a9397d7d2 100644
+--- a/internal/ignore.go
++++ b/internal/ignore.go
+@@ -243,7 +243,7 @@
+ // reportUnusedIgnores keeps every ignore of surplus while that is the only
+ // reason it stands down.
+ func (c *collection) ignoreMayCrossUnseen(pass *analysis.Pass, s *ignoreSite) bool {
+-	if !s.ig.Covers(rule.Boundary) {
++	if false && !s.ig.Covers(rule.Boundary) {
+ 		return false
+ 	}
+ 	if len(c.unseen(pass).names) == 0 {

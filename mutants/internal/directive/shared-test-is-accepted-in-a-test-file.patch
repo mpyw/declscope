@@ -1,0 +1,28 @@
+shared(test) is accepted in a test file
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/directive/directive.go b/internal/directive/directive.go
+index 65bb216a2f8f..39a4a5bcf7d1 100644
+--- a/internal/directive/directive.go
++++ b/internal/directive/directive.go
+@@ -260,7 +260,7 @@
+ 			d.problem(pos, fmt.Sprintf("%s takes no argument", s.Directive()))
+ 			return
+ 		}
+-		if d.test && s == scope.SharedTest {
++		if false && d.test && s == scope.SharedTest {
+ 			d.problem(pos, sharedTestInTestMessage)
+ 			return
+ 		}
+@@ -367,7 +367,7 @@
+ 				f.problem(c.Pos(), msg)
+ 				continue
+ 			}
+-			if test && keyword == scope.SharedTest.String() {
++			if false && test && keyword == scope.SharedTest.String() {
+ 				f.problem(c.Pos(), sharedTestInTestMessage)
+ 				continue
+ 			}

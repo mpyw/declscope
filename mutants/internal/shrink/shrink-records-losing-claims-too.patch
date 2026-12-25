@@ -1,0 +1,32 @@
+shrink records losing claims too
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/rename.go b/internal/shrink/rename.go
+index 246be4ec7d7f..ccdc15d7757f 100644
+--- a/internal/shrink/rename.go
++++ b/internal/shrink/rename.go
+@@ -132,9 +132,7 @@
+ //
+ //declscope:shared // the core claims each fix that stands
+ func (claims *renameClaims) take(plan *renamePlanned) bool {
+-	if !claims.free(plan) {
+-		return false
+-	}
++	ok := claims.free(plan)
+ 	if plan.pkgKey != "" {
+ 		claims.pkg[plan.pkgKey] = true
+ 	}
+@@ -151,7 +149,7 @@
+ 			at[t] = true
+ 		}
+ 	}
+-	return true
++	return ok
+ }
+ 
+ // free reports whether plan's name is free among what claims

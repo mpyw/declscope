@@ -1,0 +1,17 @@
+shrink keeps no ignore a left-out file may need
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..16d857571122 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -435,7 +435,7 @@
+ 		if r.usedOutside(c) {
+ 			// A configuration that leaves out the files using it reports it,
+ 			// and the ignore answers the report there.
+-			if r.neededWithoutConstrained(c) {
++			if false && r.neededWithoutConstrained(c) {
+ 				r.markIgnoresUsed(c)
+ 			}
+ 			continue

@@ -1,0 +1,21 @@
+settling follows a member the run unexports
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..228b12d50894 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -717,7 +717,7 @@
+ func (r *run) typesCarried(within *types.Package, roots []carrierRoot, fixed map[string]bool) (carried, kept map[string]bool) {
+ 	fset := r.mod.Fset
+ 	carried, kept = map[string]bool{}, map[string]bool{}
+-	follow := func(o types.Object) bool { return !fixed[keyOf(fset, o)] }
++	follow := func(o types.Object) bool { return true }
+ 	var outside, staying []types.Type
+ 	for _, root := range roots {
+ 		switch {

@@ -1,0 +1,17 @@
+the types that hold the member are not asked for the new name
+
+Check: go test -count=1 -run TestRenameSelections ./internal
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..b9a2f68624f4 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -355,7 +355,7 @@
+ 	// Every type holding the member takes the new name, including one where
+ 	// the old name is hidden or ambiguous today.
+ 	for _, typ := range holders {
+-		if rs.selects(typ, pass.Pkg, newName) {
++		if false && rs.selects(typ, pass.Pkg, newName) {
+ 			return false
+ 		}
+ 	}

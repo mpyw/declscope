@@ -1,0 +1,17 @@
+a nearer only replaces the one above
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..64cf402fc039 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -493,7 +493,7 @@
+ 	// read and never widen it.
+ 	base := f.FilterBase()
+ 	if len(f.Filter.Only) > 0 {
+-		opts.Only = append(opts.Only, patternsIn(f.Filter.Only, base))
++		opts.Only = [][]internal.FilterPattern{patternsIn(f.Filter.Only, base)}
+ 	}
+ 	if len(f.Filter.Omit) > 0 {
+ 		opts.Omit = append(opts.Omit, patternsIn(f.Filter.Omit, base)...)

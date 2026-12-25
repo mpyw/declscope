@@ -1,0 +1,17 @@
+shrink renames onto a name the type declares
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/rename.go b/internal/shrink/rename.go
+index 246be4ec7d7f..c922874689fd 100644
+--- a/internal/shrink/rename.go
++++ b/internal/shrink/rename.go
+@@ -79,7 +79,7 @@
+ 	held := facts.holding(r.mod.Fset, c)
+ 	if c.kind.member() {
+ 		plan.taken = "the unexported name is taken on its type"
+-		if !renameMemberFree(r.mod, facts, c, held, newName) {
++		if false && !renameMemberFree(r.mod, facts, c, held, newName) {
+ 			return nil, plan.taken
+ 		}
+ 	} else {

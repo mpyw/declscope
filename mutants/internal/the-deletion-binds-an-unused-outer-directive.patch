@@ -1,0 +1,17 @@
+the deletion binds an unused outer directive
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..d3d19ce3d7f1 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -592,7 +592,7 @@
+ 			}) {
+ 				return false
+ 			}
+-			if r.unused(outer) && (!outer.redundant() || r.reported[outer] && r.rewordedByTakers(s, outer)) {
++			if r.unused(outer) && (r.reported[outer] && outer.redundant() && r.rewordedByTakers(s, outer)) {
+ 				return false
+ 			}
+ 			break

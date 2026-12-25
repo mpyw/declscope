@@ -1,0 +1,17 @@
+the deletion moves a boundary report
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..ce5d094feeec 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -559,7 +559,7 @@
+ 		if r.restated[t] {
+ 			continue
+ 		}
+-		if r.opts.Boundary.Reports() && r.violates(t) {
++		if false && r.opts.Boundary.Reports() && r.violates(t) {
+ 			return false
+ 		}
+ 		if to, ok := r.widened[t.ownerObj]; ok && t.contained && to != s.dir.Scope {

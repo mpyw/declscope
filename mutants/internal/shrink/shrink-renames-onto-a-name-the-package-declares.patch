@@ -1,0 +1,17 @@
+shrink renames onto a name the package declares
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/rename.go b/internal/shrink/rename.go
+index 246be4ec7d7f..ba0a441e0471 100644
+--- a/internal/shrink/rename.go
++++ b/internal/shrink/rename.go
+@@ -84,7 +84,7 @@
+ 		}
+ 	} else {
+ 		plan.taken = "the unexported name is taken or would be captured"
+-		if !renamePackageFree(variants, r.ev.sites[c.key], newName) {
++		if false && !renamePackageFree(variants, r.ev.sites[c.key], newName) {
+ 			return nil, plan.taken
+ 		}
+ 		if c.kind == kindType && !renameEmbeddingFree(held, newName) {

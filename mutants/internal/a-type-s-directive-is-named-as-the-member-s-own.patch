@@ -1,0 +1,17 @@
+a type's directive is named as the member's own
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..3c045f8987d7 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -132,7 +132,7 @@
+ 	// judged against the file, and called inert where deleting it widens the
+ 	// spec. Resolution is unaffected: a hidden directive is never the first.
+ 	chain := []directive.Decl{dir, dir.BeneathScope(), container, container.BeneathScope(), file}
+-	levels := []boundLevel{boundAtDecl, boundAtDecl, boundAtContainer, boundAtContainer, boundAtFile}
++	levels := []boundLevel{boundAtDecl, boundAtDecl, boundAtDecl, boundAtContainer, boundAtFile}
+ 	c.judgeAtScopeSite(opts, name, chain)
+ 	for i, d := range chain {
+ 		if !d.HasScope {

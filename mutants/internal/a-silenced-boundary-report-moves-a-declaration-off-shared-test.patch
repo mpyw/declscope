@@ -1,0 +1,19 @@
+a silenced boundary report moves a declaration off shared(test)
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..5bc16aae7d42 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -297,7 +297,7 @@
+ 		if t.scope != scope.SharedTest || !c.boundaryFindingFires(opts, t) {
+ 			return false
+ 		}
+-		if c.ignoreWouldSilence(t, rule.Boundary) || opts.Baseline.Has(finding{rule: rule.Boundary, decl: t.name()}.key(pass, t)) {
++		if false && c.ignoreWouldSilence(t, rule.Boundary) || opts.Baseline.Has(finding{rule: rule.Boundary, decl: t.name()}.key(pass, t)) {
+ 			return false
+ 		}
+ 		return t.kind != kindType || !c.unboundAtScopeSite(opts, t, scope.Shared)

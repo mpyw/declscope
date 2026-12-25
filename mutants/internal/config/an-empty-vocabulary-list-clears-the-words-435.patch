@@ -1,0 +1,17 @@
+an empty vocabulary list clears the words (#435)
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..9c484a7cdaf5 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -461,7 +461,7 @@
+ 		merged := make(map[string][]string, len(opts.Vocabulary)+len(stated))
+ 		maps.Copy(merged, opts.Vocabulary)
+ 		for key, words := range stated {
+-			if len(words) > 0 {
++			if true {
+ 				merged[key] = words
+ 			}
+ 		}

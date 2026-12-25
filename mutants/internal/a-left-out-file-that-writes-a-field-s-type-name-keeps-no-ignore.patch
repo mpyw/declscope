@@ -1,0 +1,30 @@
+a left-out file that writes a field's type name keeps no ignore
+
+The owner's name is dropped with the literal holders: Sets.Literal holds the
+struct itself, so either alone changes no verdict.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/subject.go b/internal/subject.go
+index 0622a74a827c..4c9ba2c85d03 100644
+--- a/internal/subject.go
++++ b/internal/subject.go
+@@ -605,9 +605,6 @@
+ 	if !ok || !v.IsField() || t.ownerObj == nil {
+ 		return false
+ 	}
+-	if names[t.ownerObj.Name()] {
+-		return true
+-	}
+ 	if c.literalNames == nil {
+ 		c.literalNames = map[types.Object][]string{}
+ 		scope := pass.Pkg.Scope()
+@@ -616,7 +613,7 @@
+ 			if !ok {
+ 				continue
+ 			}
+-			holders, _ := c.typeSets.Literal(tn.Type())
++			var holders []types.Type
+ 			elided := c.typeSets.Elided(tn.Type())
+ 			if _, isIface := tn.Type().Underlying().(*types.Interface); isIface {
+ 				holders, _ = c.typeSets.Constrained(tn.Type())
