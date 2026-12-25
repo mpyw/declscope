@@ -476,10 +476,12 @@ func (c *collection) unboundAtScopeSite(opts Options, typ *target, to scope.Scop
 //     dependents (even if that enclosing directive's own unused report is
 //     silenced by an ignore), or an ignore answering the surplus rule covers
 //     it and could be left answering nothing.
-//   - The first surviving directive beyond it is reported unused and keeps
-//     its report, or is silenced by an ignore while not redundant (so gaining
-//     a declaration would make it bound and leave the ignore answering
-//     nothing).
+//   - The first surviving directive beyond it is reported unused, and its
+//     report would read differently once the declaration joins it
+//     (rewordedByTakers).
+//   - The first surviving directive beyond it is unused but not redundant.
+//     Gaining a declaration would make it bound, and leave an ignore that
+//     silences it answering nothing.
 //   - The pass does not read every file: the ordinary variant of a package
 //     with in-package tests, or a file the build excludes. A crossing may sit
 //     where it cannot look, and the driver applies what any variant offers.
@@ -590,13 +592,33 @@ func (r *scopesiteRemovals) decide(s *scopeSite) bool {
 			}) {
 				return false
 			}
-			if r.unused(outer) && (r.reported[outer] || !outer.redundant()) {
+			if r.unused(outer) && (!outer.redundant() || r.reported[outer] && r.rewordedByTakers(s, outer)) {
 				return false
 			}
 			break
 		}
 	}
 	return true
+}
+
+// rewordedByTakers reports whether deleting s would change the wording of the
+// unused report on outer, the redundant directive that s's takers would join.
+//
+// outer names the same scope as s, since s is redundant and so is every
+// directive between them that this run deletes. So a taker that joins outer
+// makes it taken and leaves overridden as it was. Only a spec that states s
+// inside the block that states outer adds its name to the report: a field is
+// never named by its type's directive, and a file-level report names nothing.
+func (r *scopesiteRemovals) rewordedByTakers(s, outer *scopeSite) bool {
+	after := *outer
+	after.taken = true
+	after.decls = slices.Clone(outer.decls)
+	for _, t := range r.takers[s.dir.ScopePos] {
+		if beneath := t.dir.BeneathScope(); t.boundAt == boundAtDecl && beneath.HasScope && beneath.ScopePos == outer.dir.ScopePos {
+			after.decls = append(after.decls, t.name())
+		}
+	}
+	return messageOfScopeSite(outer, true) != messageOfScopeSite(&after, true)
 }
 
 // violates reports whether another namespace uses t where its scope does not

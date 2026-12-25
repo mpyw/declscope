@@ -303,7 +303,7 @@ func TestScopesiteNestedRedundantRemoval(t *testing.T) {
 		}
 	})
 
-	t.Run("spec withheld across deleted shadowed block over withheld file directive", func(t *testing.T) {
+	t.Run("spec deleted with its block under a file directive whose report names nothing", func(t *testing.T) {
 		var user fixtureSource
 		user.mark("file", "//declscope:private")
 		user.add("")
@@ -330,8 +330,85 @@ func TestScopesiteNestedRedundantRemoval(t *testing.T) {
 		if got, fixed := diags.at(string(rule.Unused), user.marks["block"]); !got || !fixed {
 			t.Errorf("block: unused=%v fixed=%v, want true/true", got, fixed)
 		}
-		if got, fixed := diags.at(string(rule.Unused), user.marks["spec"]); !got || fixed {
-			t.Errorf("spec: unused=%v fixed=%v, want true/false (surviving file directive is unused)", got, fixed)
+		if got, fixed := diags.at(string(rule.Unused), user.marks["spec"]); !got || !fixed {
+			t.Errorf("spec: unused=%v fixed=%v, want true/true (the file's report reads the same after)", got, fixed)
+		}
+	})
+
+	t.Run("deletion follows whether the surviving outer report is reworded", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			lines []string
+			fixed bool
+		}{
+			{
+				name: "a function under the file directive",
+				lines: []string{
+					"//declscope:private", "", "package p", "",
+					"func crossed() {}", "",
+					"MARK//declscope:private", "func local() {}",
+				},
+				fixed: true,
+			},
+			{
+				// Every declaration states its own scope, one of them the
+				// other scope, so the file's report says only that they take
+				// a nearer directive's. It would add "or already has". The
+				// duplicate keeps the file's directive from being deleted.
+				name: "a function that would be the first to take the file directive",
+				lines: []string{
+					"//declscope:private", "//declscope:private", "", "package p", "",
+					"//declscope:shared", "func crossed() {}", "",
+					"MARK//declscope:private", "func local() {}",
+				},
+				fixed: false,
+			},
+			{
+				// The type's report names the type and never a field.
+				name: "a field under its type's directive",
+				lines: []string{
+					"package p", "",
+					"//declscope:private", "type crossed struct {",
+					"MARK\t//declscope:private", "\tx int", "}",
+				},
+				fixed: true,
+			},
+			{
+				name: "a spec under its block's directive",
+				lines: []string{
+					"package p", "",
+					"//declscope:private", "var (",
+					"\tcrossed = 1",
+					"MARK\t//declscope:private", "\tlocal = 1", ")",
+				},
+				fixed: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var user fixtureSource
+				for _, line := range tc.lines {
+					if marked, ok := strings.CutPrefix(line, "MARK"); ok {
+						user.mark("inner", marked)
+					} else {
+						user.add(line)
+					}
+				}
+				use := "crossed"
+				if strings.Contains(user.text(), "type crossed") {
+					use = "crossed{}"
+				}
+				files := map[string]string{
+					"user.go":  user.text(),
+					"order.go": "package p\n\nvar _ = " + use + "\n",
+				}
+				opts := DefaultOptions()
+				opts.Unexported = scope.Private
+				opts.Unused = rule.UnusedModeStrict
+				diags := fixtureAnalyze(t, t.TempDir(), files, []string{"order.go", "user.go"}, opts)
+				if got, fixed := diags.at(string(rule.Unused), user.marks["inner"]); !got || fixed != tc.fixed {
+					t.Errorf("inner: unused=%v fixed=%v, want true/%v", got, fixed, tc.fixed)
+				}
+			})
 		}
 	})
 
