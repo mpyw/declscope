@@ -364,6 +364,18 @@ func TestScopesiteNestedRedundantRemoval(t *testing.T) {
 				fixed: false,
 			},
 			{
+				// The block goes in the same run, so the spec would join the
+				// file's directive, as the function above would.
+				name: "a spec across a deleted block, the first to take the file directive",
+				lines: []string{
+					"//declscope:private", "//declscope:private", "", "package p", "",
+					"//declscope:shared", "func crossed() {}", "",
+					"//declscope:private", "var (",
+					"MARK\t//declscope:private", "\tlocal = 1", ")",
+				},
+				fixed: false,
+			},
+			{
 				// The type's report names the type and never a field.
 				name: "a field under its type's directive",
 				lines: []string{
