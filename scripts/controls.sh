@@ -464,8 +464,17 @@ control "strict judges only the declarations that take the directive" internal/s
 control "strict reports no redundant directive" internal/scopesite.go \
     's/unused := func\(s \*scopeSite\) bool \{ return !s\.bound \|\| strict && s\.redundant\(\) \}/unused := func(s *scopeSite) bool { return !s.bound }/' \
     "${t_internal[@]}"
-control "the deletion ignores a reported outer directive it would hand a declaration" internal/scopesite.go \
-    's/\t\t\tif r\.unused\(outer\) && \(r\.reported\[outer\] \|\| !outer\.redundant\(\)\) \{/\t\t\tif false \&\& r.unused(outer) \&\& (r.reported[outer] || !outer.redundant()) {/' \
+control "the deletion ignores that it would reword a surviving outer report" internal/scopesite.go \
+    's/!outer\.redundant\(\) \|\| r\.reported\[outer\] && r\.rewordedByTakers\(s, outer\)/!outer.redundant()/' \
+    "${t_internal[@]}"
+control "the deletion binds an unused outer directive" internal/scopesite.go \
+    's/!outer\.redundant\(\) \|\| r\.reported\[outer\] && r\.rewordedByTakers\(s, outer\)/r.reported[outer] \&\& outer.redundant() \&\& r.rewordedByTakers(s, outer)/' \
+    "${t_internal[@]}"
+control "a surviving outer report withholds the deletion though it reads the same" internal/scopesite.go \
+    's/r\.reported\[outer\] && r\.rewordedByTakers\(s, outer\)/r.reported[outer]/' \
+    "${t_internal[@]}"
+control "the deletion forgets that an outer report becomes taken" internal/scopesite.go \
+    's/\tafter\.taken = true\n\tafter\.decls = slices/\tafter.decls = slices/' \
     "${t_internal[@]}"
 control "the deletion looks only at the nearest outer directive" internal/scopesite.go \
     's/\t\t\tif _, deleted := r\.edit\(outer\); deleted \{\n\t\t\t\tcontinue\n\t\t\t\}/\t\t\tif _, deleted := r.edit(outer); deleted {\n\t\t\t\tbreak\n\t\t\t}/' \
