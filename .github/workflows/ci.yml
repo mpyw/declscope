@@ -174,7 +174,7 @@ jobs:
 
       # mutpatch builds the Lean model itself, in its copies of the checkout.
       - name: Run the mutants
-        uses: mpyw/mutpatch@v0.1.1
+        uses: mpyw/mutpatch@v0.2.0
         with:
           shard: ${{ matrix.shard }}
 

@@ -12,14 +12,17 @@ env:
 # A check runs the whole packages that must catch the bug, so any test in them
 # may. The root package runs the analyzer over testdata/src. It also builds
 # ./cmd/declscope, and with it nearly every package, so each rule with the root
-# package names that too.
+# package names that too. No check reads the documents at the root. The test that
+# reads README.md is in ./cmd/declscope, whose tests no check runs.
 checks:
   # The package of the bug, and the small ones that internal builds on.
   - match: ^go test -count=1 \. \./internal \./internal/directive \./internal/rule$
     packages: [., ./cmd/declscope, ./internal, ./internal/directive, ./internal/rule]
+    exclude: ["*.md"]
 
   - match: ^go test -count=1 \. \./internal/config$
     packages: [., ./cmd/declscope, ./internal/config]
+    exclude: ["*.md"]
 
   - match: ^go test -count=1 \./internal/shrink$
     packages: [./internal/shrink]
@@ -32,6 +35,7 @@ checks:
   # TestScopeSwitchesAreExhaustive parses all Go files in internal and cmd.
   - match: ^go test -count=1 -run 'SharedTest\|Scope\|Whole\|Converge' \. \./internal \./internal/scope \./internal/directive$
     packages: [., ./cmd/declscope, ./internal, ./internal/scope, ./internal/directive]
+    exclude: ["*.md"]
     files: [cmd, internal]
 
   # The differential test holds the shrink code to the Lean model. The build has
