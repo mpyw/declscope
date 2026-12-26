@@ -1,0 +1,18 @@
+the Lean port records losing claims too
+
+Check: cd proof && lake build Declscope
+Expect: error: Declscope/ShrinkClaim\.lean:\d+:\d+: Tactic `decide` proved that the proposition
+
+diff --git a/proof/Declscope/ShrinkClaim.lean b/proof/Declscope/ShrinkClaim.lean
+index 28a2d82b44f6..3721a97da534 100644
+--- a/proof/Declscope/ShrinkClaim.lean
++++ b/proof/Declscope/ShrinkClaim.lean
+@@ -77,7 +77,7 @@
+ def claimFold (F : Fix) (ord : List Nat) (acc : List Nat × List Nat) : List Nat × List Nat :=
+   ord.foldl (fun (claimed, lostNow) i =>
+     if !F i then (claimed, lostNow)
+-    else if claimed.any (fun j => clash j i) then (claimed, i :: lostNow)
++    else if claimed.any (fun j => clash j i) then (i :: claimed, i :: lostNow)
+     else (i :: claimed, lostNow)) acc
+ 
+ /-- One greedy claiming pass over `0 .. n - 1` in `order n first`. Returns `(claimed, lostNow)`. -/

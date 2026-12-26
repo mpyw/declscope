@@ -1,0 +1,17 @@
+an ignore naming unused answers its own report
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/ignore.go b/internal/ignore.go
+index e00a82bbd7d5..c602b970eab9 100644
+--- a/internal/ignore.go
++++ b/internal/ignore.go
+@@ -198,7 +198,7 @@
+ 	bySibling := make(map[*ignoreSite]bool, len(sites))
+ 	for _, s := range sites {
+ 		for _, ig := range s.siblings {
+-			if ig.Pos != s.ig.Pos && slices.Contains(ig.Rules, rule.Unused) {
++			if slices.Contains(ig.Rules, rule.Unused) {
+ 				bySibling[s] = true
+ 				c.siteOfIgnore(ig).used = true
+ 			}

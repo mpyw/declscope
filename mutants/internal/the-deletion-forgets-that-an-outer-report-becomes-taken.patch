@@ -1,0 +1,16 @@
+the deletion forgets that an outer report becomes taken
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..47b17e791ea9 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -611,7 +611,6 @@
+ // never named by its type's directive, and a file-level report names nothing.
+ func (r *scopesiteRemovals) rewordedByTakers(s, outer *scopeSite) bool {
+ 	after := *outer
+-	after.taken = true
+ 	after.decls = slices.Clone(outer.decls)
+ 	for _, t := range r.takers[s.dir.ScopePos] {
+ 		if beneath := t.dir.BeneathScope(); t.boundAt == boundAtDecl && beneath.HasScope && beneath.ScopePos == outer.dir.ScopePos {

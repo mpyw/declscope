@@ -1,0 +1,19 @@
+the fix overwrites an own shared(test)
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..b137300f0839 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -214,7 +214,7 @@
+ 	switch {
+ 	case t.boundAt == boundAtDefault:
+ 		return c.boundaryFindingDefaultFix(pass, opts, t)
+-	case t.enclosed() && t.scope == scope.SharedTest:
++	case t.scope == scope.SharedTest:
+ 		return scope.Shared, c.boundaryFindingEnclosedFixOffered(pass, opts, t)
+ 	default:
+ 		// A private scope inherited from the containing type or from the file

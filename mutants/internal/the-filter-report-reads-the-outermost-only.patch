@@ -1,0 +1,16 @@
+the filter report reads the outermost only
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/options.go b/internal/options.go
+index f9ab91c29934..633aaef411dc 100644
+--- a/internal/options.go
++++ b/internal/options.go
+@@ -202,6 +202,6 @@
+ 	if len(o.onlyRE) == 0 {
+ 		return false
+ 	}
+-	return filterMatches(o.onlyRE[len(o.onlyRE)-1], path) &&
++	return filterMatches(o.onlyRE[0], path) &&
+ 		!filterMatches(o.omitRE, path) && o.Skips(path)
+ }

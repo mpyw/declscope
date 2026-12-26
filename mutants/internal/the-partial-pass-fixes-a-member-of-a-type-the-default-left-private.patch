@@ -1,0 +1,17 @@
+the partial pass fixes a member of a type the default left private
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/report.go b/internal/report.go
+index 7d2dc691fff1..ccbd0f37d50c 100644
+--- a/internal/report.go
++++ b/internal/report.go
+@@ -63,7 +63,7 @@
+ 		return true
+ 	}
+ 	owner := c.byObj[t.ownerObj]
+-	return owner != nil && owner.scope == scope.Private && owner.boundAt == boundAtDefault && c.unseen(pass).all
++	return owner != nil && owner.scope == scope.Private && owner.boundAt == boundAtDefault && c.unseen(pass).all && false
+ }
+ 
+ // report renders every diagnostic of the pass.

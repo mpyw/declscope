@@ -1,0 +1,19 @@
+a test declaration counts the non-test files alone (#443)
+
+A test declaration counts every file, and a non-test one the non-test files alone.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..41baad96467a 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -493,7 +493,7 @@
+ // since the test files hold boundaries of their own, and an external test
+ // package has nothing else to count.
+ func (c *collection) namespacesForFinding(f *fileInfo) int {
+-	if f.isTest() {
++	if false && f.isTest() {
+ 		return c.namespacesWithTests
+ 	}
+ 	return c.namespaces

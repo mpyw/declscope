@@ -1,0 +1,19 @@
+a type's fix under an enclosing shared(test) narrows no member
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..320d064035b6 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -1001,7 +1001,7 @@
+ 		}
+ 	}
+ 	wide := func(t *target) bool {
+-		return !isExported(t.obj.Name()) && t.boundAt != boundAtDecl &&
++		return !isExported(t.obj.Name()) && t.boundAt == boundAtDefault &&
+ 			s.needs(c, t) < to && !c.ignoreWouldSilence(t, rule.Surplus)
+ 	}
+ 	var out []surplusNarrowing

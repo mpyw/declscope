@@ -1,0 +1,19 @@
+rules.boundary: off silences surplus
+
+Each gate reads its own switch and no other.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..d679206efb26 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -135,7 +135,7 @@
+ //
+ //declscope:shared // report.go turns it into the finding it reports
+ func (c *collection) checkSurplus(pass *analysis.Pass, opts Options, t *target) (token.Pos, string, bool) {
+-	if !opts.Surplus.Reports() {
++	if !opts.Surplus.Reports() || !opts.Boundary.Reports() {
+ 		return token.NoPos, "", false
+ 	}
+ 	msg, ok := c.surplusJudged(pass, opts).findings[t]

@@ -1,0 +1,21 @@
+the lookup at each ident of the declaration is dropped
+
+Pkg.Scope().Lookup and types.Universe.Lookup have no mutant: the lookup at the
+declaration's own ident finds the same names, so dropping either changes no
+verdict.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..3cae938ddb5f 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -167,7 +167,7 @@
+ 		if inner == nil {
+ 			return false
+ 		}
+-		if _, obj := inner.LookupParent(newName, id.Pos()); obj != nil {
++		if _, obj := inner.LookupParent(newName, id.Pos()); false && obj != nil {
+ 			return false
+ 		}
+ 	}

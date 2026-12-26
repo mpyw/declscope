@@ -1,0 +1,21 @@
+a released loser claims in place
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..9d49076310a6 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -491,7 +491,7 @@
+ 		r.settle(p.Types, vs, roots)
+ 		claims := &renameClaims{pkg: map[string]bool{}}
+ 		clashed := false
+-		for _, v := range slices.Concat(verdictsFirst(vs, first, true), verdictsFirst(vs, first, false)) {
++		for _, v := range vs {
+ 			if v.fixable() && !claims.take(v.plan) {
+ 				v.lost, v.f.Withheld, clashed = true, v.plan.taken, true
+ 			}

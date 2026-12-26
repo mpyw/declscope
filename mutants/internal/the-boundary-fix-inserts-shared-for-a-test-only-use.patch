@@ -1,0 +1,19 @@
+the boundary fix inserts shared for a test-only use
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..ad8b85e0b109 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -231,7 +231,7 @@
+ // boundaryFindingDefaultFix is the fix on a declaration whose scope the configured
+ // default decided.
+ func (c *collection) boundaryFindingDefaultFix(pass *analysis.Pass, opts Options, t *target) (scope.Scope, bool) {
+-	to := c.crossingsNeed(t)
++	to := scope.Shared
+ 	// A file the build excludes is read for its names alone. One that is not
+ 	// a test file and writes t's name may use it from production code, which
+ 	// shared(test) would not admit in the build that reads it.

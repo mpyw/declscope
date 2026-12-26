@@ -1,0 +1,17 @@
+the file outranks the container
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..a8451c3a0d41 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -131,7 +131,7 @@
+ 	// spec's //declscope:private under a //declscope:shared block would be
+ 	// judged against the file, and called inert where deleting it widens the
+ 	// spec. Resolution is unaffected: a hidden directive is never the first.
+-	chain := []directive.Decl{dir, dir.BeneathScope(), container, container.BeneathScope(), file}
++	chain := []directive.Decl{dir, dir.BeneathScope(), file, container, container.BeneathScope()}
+ 	levels := []boundLevel{boundAtDecl, boundAtDecl, boundAtContainer, boundAtContainer, boundAtFile}
+ 	c.judgeAtScopeSite(opts, name, chain)
+ 	for i, d := range chain {

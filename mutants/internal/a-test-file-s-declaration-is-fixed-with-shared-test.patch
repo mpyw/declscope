@@ -1,0 +1,19 @@
+a test file's declaration is fixed with shared(test)
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/subject.go b/internal/subject.go
+index 0622a74a827c..f8206f5a309e 100644
+--- a/internal/subject.go
++++ b/internal/subject.go
+@@ -296,7 +296,7 @@
+ // always has.
+ func (t *target) narrowest(uses ...scope.Use) scope.Scope {
+ 	s := scope.Narrowest(uses...)
+-	if s == scope.SharedTest && t.file.isTest() {
++	if false && s == scope.SharedTest && t.file.isTest() {
+ 		return scope.Shared
+ 	}
+ 	return s

@@ -1,0 +1,17 @@
+an ignore of surplus does not excuse a member
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..8c9e5d96b174 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -1002,7 +1002,7 @@
+ 	}
+ 	wide := func(t *target) bool {
+ 		return !isExported(t.obj.Name()) && t.boundAt != boundAtDecl &&
+-			s.needs(c, t) < to && !c.ignoreWouldSilence(t, rule.Surplus)
++			s.needs(c, t) < to && !c.ignoreWouldSilence(t, rule.Boundary)
+ 	}
+ 	var out []surplusNarrowing
+ 	for _, names := range surplusEntries(c.surplusMembers[typ.obj]) {

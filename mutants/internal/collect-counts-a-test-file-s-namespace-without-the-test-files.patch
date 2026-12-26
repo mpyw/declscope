@@ -1,0 +1,20 @@
+collect counts a test file's namespace without the test files
+
+The counts that collect.go hands the naming rule. This is the shape of #443 at
+its source.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/collect.go b/internal/collect.go
+index 351e5a73248f..ccb7e6763b55 100644
+--- a/internal/collect.go
++++ b/internal/collect.go
+@@ -100,7 +100,7 @@
+ 			continue
+ 		}
+ 		seenWithTests[fi.key()] = true
+-		if !fi.isTest() {
++		if true || !fi.isTest() {
+ 			seen[fi.key()] = true
+ 		}
+ 	}

@@ -1,0 +1,17 @@
+strict reports a declaration another namespace reaches
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..827a4ddb4041 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -850,7 +850,7 @@
+ 	}
+ 	wide := func(t *target) bool {
+ 		return surplusEnclosed(opts, t) && !leaving[t] && !s.fired[t.boundBy.ScopePos] &&
+-			need(t) < t.scope && !t.namedByToolchain(pass.Pkg)
++			!t.namedByToolchain(pass.Pkg)
+ 	}
+ 
+ 	// An entry is reported when every name in it is, and its fix states the

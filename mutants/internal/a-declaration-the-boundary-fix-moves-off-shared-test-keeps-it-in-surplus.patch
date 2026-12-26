@@ -1,0 +1,19 @@
+a declaration the boundary fix moves off shared(test) keeps it in surplus
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..a090ba84ba9d 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -223,7 +223,7 @@
+ 				need, kept = scope.Shared, group
+ 				break
+ 			}
+-			if leaving[t] {
++			if false && leaving[t] {
+ 				// A member moves with its type, which is named instead.
+ 				if owner, ok := c.byObj[t.ownerObj]; !t.contained || !ok || !leaving[owner] {
+ 					moved = append(moved, t)

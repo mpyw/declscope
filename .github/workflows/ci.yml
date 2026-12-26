@@ -89,29 +89,13 @@ jobs:
   # lean-toolchain pins the Lean version, which elan installs on first use.
   # verify.sh builds the proofs, checks their axioms, and builds
   # declscopemodel. The leanmodel differential test then holds Go's shrink
-  # judging to the model's table. The controls are split into shards because each runs whole Go test packages. Within a
-  # shard, the controls on Go files run in parallel through -overlay.
+  # judging to the model's table.
   proof:
-    name: ${{ matrix.name }}
+    name: Proof
     runs-on: ubuntu-latest
     # A cold run builds the toolchain cache and the proofs in a few minutes.
     # This bounds the job if anything hangs.
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Proof
-            run: ./proof/verify.sh && go test -tags leanmodel -count=1 ./internal/shrink
-          # Each seeded bug must make a check fail.
-          - { name: Controls 1/8, run: DECLSCOPE_CONTROLS_SHARD=1/8 ./scripts/controls.sh }
-          - { name: Controls 2/8, run: DECLSCOPE_CONTROLS_SHARD=2/8 ./scripts/controls.sh }
-          - { name: Controls 3/8, run: DECLSCOPE_CONTROLS_SHARD=3/8 ./scripts/controls.sh }
-          - { name: Controls 4/8, run: DECLSCOPE_CONTROLS_SHARD=4/8 ./scripts/controls.sh }
-          - { name: Controls 5/8, run: DECLSCOPE_CONTROLS_SHARD=5/8 ./scripts/controls.sh }
-          - { name: Controls 6/8, run: DECLSCOPE_CONTROLS_SHARD=6/8 ./scripts/controls.sh }
-          - { name: Controls 7/8, run: DECLSCOPE_CONTROLS_SHARD=7/8 ./scripts/controls.sh }
-          - { name: Controls 8/8, run: DECLSCOPE_CONTROLS_SHARD=8/8 ./scripts/controls.sh }
 
     steps:
       - name: Checkout code
@@ -141,14 +125,58 @@ jobs:
       - name: Put elan on the path
         run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Build the Lean model
-        working-directory: proof
-        run: lake build declscopemodel
+      - name: Check the proofs
+        run: ./proof/verify.sh
 
-      - name: ${{ matrix.name }}
+      - name: Hold the Go code to the model
         env:
           DECLSCOPE_LEAN_MODEL: ${{ github.workspace }}/proof/.lake/build/bin/declscopemodel
-        run: ${{ matrix.run }}
+        run: go test -tags leanmodel -count=1 ./internal/shrink
+
+  # Each bug in mutants/ must make its check fail. They are split into shards
+  # because most checks run whole Go test packages. A result is kept until a file
+  # that the check reads changes, as .mutpatch.yaml says.
+  mutants:
+    name: Mutants ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v4
+        with:
+          install_args: go github:mpyw/mutpatch
+          cache: true
+
+      # ~/.elan holds elan and the toolchain that lean-toolchain names, so a
+      # hit skips the download. The key changes with the toolchain.
+      - name: Cache the Lean toolchain
+        id: elan
+        uses: actions/cache@v6
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('proof/lean-toolchain') }}
+
+      - name: Install elan
+        if: steps.elan.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+
+      - name: Put elan on the path
+        run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # mutpatch builds the Lean model itself, in its copies of the checkout.
+      - name: Run the mutants
+        uses: mpyw/mutpatch@v0.2.0
+        with:
+          shard: ${{ matrix.shard }}
 
   dogfood:
     name: Dogfood

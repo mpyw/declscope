@@ -1,0 +1,17 @@
+shrink keeps an ignore where no constrained file reaches the package
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..2e24d303f471 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -789,7 +789,7 @@
+ 		}
+ 		r.constrainedNear[path] = near
+ 	}
+-	return near
++	return true
+ }
+ 
+ // withheld returns why the fix is withheld for a reason other than the

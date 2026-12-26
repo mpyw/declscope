@@ -1,0 +1,17 @@
+a directive in a file of the pass is not checked
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..fdf0919d1e73 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -181,7 +181,7 @@
+ 		return false
+ 	}
+ 	// A directive names the object as text.
+-	if c.linknamed(pass)[t.obj.Name()] {
++	if false && c.linknamed(pass)[t.obj.Name()] {
+ 		return false
+ 	}
+ 	// Assembly and cgo name Go symbols from files go/types never reads, so

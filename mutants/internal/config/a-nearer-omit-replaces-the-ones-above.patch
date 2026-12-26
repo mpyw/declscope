@@ -1,0 +1,17 @@
+a nearer omit replaces the ones above
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..a9d05c6ce2b2 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -496,7 +496,7 @@
+ 		opts.Only = append(opts.Only, patternsIn(f.Filter.Only, base))
+ 	}
+ 	if len(f.Filter.Omit) > 0 {
+-		opts.Omit = append(opts.Omit, patternsIn(f.Filter.Omit, base)...)
++		opts.Omit = patternsIn(f.Filter.Omit, base)
+ 	}
+ 	if f.Baseline != "" {
+ 		opts.BaselinePath = f.BaselinePath()

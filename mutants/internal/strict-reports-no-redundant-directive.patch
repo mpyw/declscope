@@ -1,0 +1,17 @@
+strict reports no redundant directive
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..0a1711b25cd5 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -266,7 +266,7 @@
+ 		return
+ 	}
+ 	strict := opts.Unused.ReportsRedundant()
+-	unused := func(s *scopeSite) bool { return !s.bound || strict && s.redundant() }
++	unused := func(s *scopeSite) bool { return !s.bound }
+ 	sites := make([]*scopeSite, 0, len(c.scopes))
+ 	for _, s := range c.scopes {
+ 		if !unused(s) {

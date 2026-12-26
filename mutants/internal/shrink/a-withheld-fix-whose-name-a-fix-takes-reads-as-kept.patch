@@ -1,0 +1,21 @@
+a withheld fix whose name a fix takes reads as kept
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..40669f8c5781 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -513,7 +513,7 @@
+ 		// it: a kept type, and a value of a const block that another value
+ 		// holds alike. One withheld before settling has no plan.
+ 		for _, v := range vs {
+-			if v.f.Withheld != "" && !claims.free(v.plan) {
++			if false && v.f.Withheld != "" && !claims.free(v.plan) {
+ 				v.f.Withheld = v.plan.taken
+ 			}
+ 		}

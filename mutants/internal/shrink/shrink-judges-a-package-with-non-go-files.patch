@@ -1,0 +1,17 @@
+shrink judges a package with non-Go files
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..a09329f9b756 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -388,7 +388,7 @@
+ 	case p.Name == "main":
+ 		// -buildmode=plugin looks exported symbols of main up by name.
+ 		return "package main"
+-	case len(p.OtherFiles) > 0 || slices.ContainsFunc(p.IgnoredFiles, func(f string) bool { return !strings.HasSuffix(f, ".go") }):
++	case slices.ContainsFunc(p.IgnoredFiles, func(f string) bool { return !strings.HasSuffix(f, ".go") }):
+ 		// Assembly and cgo name Go symbols from files go/types never reads.
+ 		// Assembly for another GOARCH is in IgnoredFiles, and names them in
+ 		// the build this run does not see.

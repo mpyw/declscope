@@ -1,0 +1,19 @@
+surplus counts a declaration as leaving shared(test) whether or not a fix moves it
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..7f3999f180ef 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -209,7 +209,7 @@
+ 			groups[t.boundBy.ScopePos] = append(groups[t.boundBy.ScopePos], t)
+ 		}
+ 	}
+-	leaving := c.surplusLeaving(pass, opts)
++	leaving := c.findingMovedOffSharedTest(func(t *target) bool { return s.needs(c, t) > scope.SharedTest })
+ 	for pos, group := range groups {
+ 		stated := group[0].boundBy.Scope
+ 		need := scope.Private

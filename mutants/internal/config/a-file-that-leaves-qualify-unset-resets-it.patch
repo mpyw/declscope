@@ -1,0 +1,17 @@
+a file that leaves qualify unset resets it
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..528227b03132 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -440,6 +440,8 @@
+ 			return fmt.Errorf("rules.naming.qualify: unknown mode %q (want %s)", f.Rules.Naming.Qualify, qualifyModes)
+ 		}
+ 		opts.Qualify = m
++	} else {
++		opts.Qualify = rule.QualifyModeNever
+ 	}
+ 	if f.Rules.Naming.Exported.set {
+ 		opts.NameExported = f.Rules.Naming.Exported.value

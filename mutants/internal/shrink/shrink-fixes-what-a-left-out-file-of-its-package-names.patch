@@ -1,0 +1,17 @@
+shrink fixes what a left-out file of its package names
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..d556d5fd22f5 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -809,7 +809,7 @@
+ 			return r.ev.skipped[c.key] || !c.kind.member() && r.exclusionsOf(c.pkg).skippedWrites(c)
+ 		}},
+ 		{"a build-excluded file of another package may use it", func() bool { return r.exclusionsOf(c.pkg).mayUse(c, r.usedImplicitly) }},
+-		{"a build-excluded file of its package names it", func() bool { return r.exclusionsOf(c.pkg).ownWrites(c.obj.Name()) }},
++		{"a build-excluded file of its package names it", func() bool { return false }},
+ 		{"a build-excluded file of its package may use it", func() bool { return r.exclusionsOf(c.pkg).ownMayUse(c, r.usedImplicitly) }},
+ 		{"a generated file names it", func() bool { return r.ev.generated[c.key] }},
+ 		{"an example function names it", func() bool {

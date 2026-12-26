@@ -1,0 +1,17 @@
+a pass that cannot read every file offers the deletion
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..789bd16b57f7 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -547,7 +547,7 @@
+ 	}
+ 	// A pass that does not read every file cannot see every crossing, and the
+ 	// driver applies what any variant offers. The test variant decides.
+-	if r.c.unseen(r.pass).all {
++	if false && r.c.unseen(r.pass).all {
+ 		return false
+ 	}
+ 	// surplus judges every directive that shares a declaration beyond its

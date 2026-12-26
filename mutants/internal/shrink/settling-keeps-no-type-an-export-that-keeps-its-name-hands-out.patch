@@ -1,0 +1,21 @@
+settling keeps no type an export that keeps its name hands out
+
+The judgment of a package over two runs. The model is ShrinkClaim.Row.judge, with
+settle_closed and sets_stay_whole of ShrinkSettle, and the rejected rules of
+both.
+
+Check: go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..491a33488454 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -640,7 +640,7 @@
+ 			case v.c.kind != kindType || v.used:
+ 			case carried[v.c.key]:
+ 				v.used, changed = true, true
+-			case kept[v.c.key] && v.fixable():
++			case false && kept[v.c.key] && v.fixable():
+ 				v.kept, v.f.Withheld, changed = true, "an exported declaration that keeps its name hands it out", true
+ 			}
+ 		}

@@ -1,0 +1,17 @@
+a narrowing that rewords the unused report is offered
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..36dcebb978ae 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -926,7 +926,7 @@
+ 		if _, seen := reworded[pos]; !seen && !boundBefore[pos] {
+ 			reworded[pos] = c.rewordedAtScopeSite(opts, names[0].boundBy, moved)
+ 		}
+-		fixed := boundAfter[pos] || !boundBefore[pos] && !reworded[pos]
++		fixed := boundAfter[pos] || !boundBefore[pos]
+ 		// Narrowing a type also decides what its members' own directives
+ 		// bind. A member's directive naming the type's new scope binds only
+ 		// while the type is wider, so the narrowed type would leave it

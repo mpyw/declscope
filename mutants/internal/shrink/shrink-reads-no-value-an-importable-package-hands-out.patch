@@ -1,0 +1,17 @@
+shrink reads no value an importable package hands out
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..771667419a53 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -744,7 +744,7 @@
+ 		func() bool { return ev.satisfied[key] },
+ 		// Another module reaches it through a value an importable package
+ 		// hands out, or names it as an embedded field of one.
+-		func() bool { return ev.exposed[key] },
++		func() bool { return false },
+ 		// A struct conversion or an identical unnamed struct pairs the field
+ 		// by name.
+ 		func() bool { return c.kind == kindField && ev.paired[key] },

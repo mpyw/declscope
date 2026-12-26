@@ -1,0 +1,17 @@
+loose surplus narrows a type's members
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..c433242fea48 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -985,7 +985,7 @@
+ //
+ //declscope:shared // finding.go's boundary fix on a type asks it
+ func (c *collection) surplusNarrowedByTypeFix(pass *analysis.Pass, opts Options, typ *target, to scope.Scope) []surplusNarrowing {
+-	if !opts.Surplus.ReportsDeclarations() || opts.Unexported != scope.Private {
++	if !opts.Surplus.Reports() || opts.Unexported != scope.Private {
+ 		return nil
+ 	}
+ 	s := c.surplusJudged(pass, opts)

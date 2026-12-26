@@ -1,0 +1,17 @@
+a name another fix claimed is not checked
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..f6c6f0e34326 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -191,7 +191,7 @@
+ 		return false
+ 	}
+ 	// Another fix in this pass has already taken the name.
+-	if rs.reserved[newName] {
++	if false && rs.reserved[newName] {
+ 		return false
+ 	}
+ 	// A type's name is visible at run time once a value of it is in an

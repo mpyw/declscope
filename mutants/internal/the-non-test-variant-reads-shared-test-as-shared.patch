@@ -1,0 +1,19 @@
+the non-test variant reads shared(test) as shared
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..23b20cd534ac 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -100,7 +100,7 @@
+ 	// An exported declaration resolves to shared scope unless a directive
+ 	// narrows it, so the one test below covers both: what is reachable from
+ 	// outside carries no boundary, and what an author narrowed does.
+-	if c.boundaryFindingFires(opts, t) {
++	if c.boundaryFindingFires(opts, t) && !(t.scope == scope.SharedTest && c.unseen(pass).all) {
+ 		out = append(out, c.boundaryFinding(pass, opts, t))
+ 	}
+ 	if f, ok := c.qualifyFinding(pass, opts, t); ok {

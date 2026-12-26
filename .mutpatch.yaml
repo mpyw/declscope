@@ -1,0 +1,53 @@
+# How mutpatch runs the mutants in mutants/. Each is a bug that a check must catch.
+env:
+  DECLSCOPE_LEAN_MODEL: $MUTPATCH_ROOT/proof/.lake/build/bin/declscopemodel
+  # rapid picks a new seed for each run and shrinks a failure for up to 30s. The
+  # mutants expect tests to fail, and must give the same outcome in each run.
+  # 400 checks are what the Test job in CI runs.
+  RAPID_CHECKS: "400"
+  RAPID_NOFAILFILE: "1"
+  RAPID_SHRINKTIME: 0s
+  RAPID_SEED: "1"
+
+# A check runs the whole packages that must catch the bug, so any test in them
+# may. The root package runs the analyzer over testdata/src. It also builds
+# ./cmd/declscope, and with it nearly every package, so each rule with the root
+# package names that too. No check reads the documents at the root. The test that
+# reads README.md is in ./cmd/declscope, whose tests no check runs.
+checks:
+  # The package of the bug, and the small ones that internal builds on.
+  - match: ^go test -count=1 \. \./internal \./internal/directive \./internal/rule$
+    packages: [., ./cmd/declscope, ./internal, ./internal/directive, ./internal/rule]
+    exclude: ["*.md"]
+
+  - match: ^go test -count=1 \. \./internal/config$
+    packages: [., ./cmd/declscope, ./internal/config]
+    exclude: ["*.md"]
+
+  - match: ^go test -count=1 \./internal/shrink$
+    packages: [./internal/shrink]
+
+  - match: ^go test -count=1 -run TestRenameSelections \./internal$
+    packages: [./internal]
+
+  # The checks of //declscope:shared(test): the table and the generated packages
+  # in internal, the fixtures in the root package, and the directive parser.
+  # TestScopeSwitchesAreExhaustive parses all Go files in internal and cmd.
+  - match: ^go test -count=1 -run 'SharedTest\|Scope\|Whole\|Converge' \. \./internal \./internal/scope \./internal/directive$
+    packages: [., ./cmd/declscope, ./internal, ./internal/scope, ./internal/directive]
+    exclude: ["*.md"]
+    files: [cmd, internal]
+
+  # The differential test holds the shrink code to the Lean model. The build has
+  # the bug in it, so a bug in the model must still build.
+  - match: ^go test -tags leanmodel -count=1 -run TestShrinkJudgeAgreesWithLean \./internal/shrink$
+    packages: [./internal/shrink]
+    tags: leanmodel
+    files: [proof]
+    build: cd proof && lake build declscopemodel
+
+  # The proofs themselves are the check. They are in the file of the bug, so
+  # there is no build to pass first. Expect asks for the error of a failed proof,
+  # since a syntax error would also fail the check.
+  - match: ^cd proof && lake build Declscope$
+    files: [proof]

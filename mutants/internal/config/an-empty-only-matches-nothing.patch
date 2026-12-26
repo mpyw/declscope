@@ -1,0 +1,17 @@
+an empty only matches nothing
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..b8f7fb5476eb 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -492,7 +492,7 @@
+ 	// already there rather than replacing it. A config file can narrow what is
+ 	// read and never widen it.
+ 	base := f.FilterBase()
+-	if len(f.Filter.Only) > 0 {
++	if true {
+ 		opts.Only = append(opts.Only, patternsIn(f.Filter.Only, base))
+ 	}
+ 	if len(f.Filter.Omit) > 0 {

@@ -1,0 +1,17 @@
+an import in a file without a reference is not checked
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..b95aa0151e76 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -149,7 +149,7 @@
+ 	// An import binds its name in file scope, and Go rejects a package-level
+ 	// declaration named like an import in any file of the package, not only
+ 	// in one that references the declaration.
+-	if renameBoundByImport(pass.Pkg.Scope(), newName) {
++	if false && renameBoundByImport(pass.Pkg.Scope(), newName) {
+ 		return false
+ 	}
+ 	// Go resolves a name from the innermost scope outwards, so a target that

@@ -1,0 +1,17 @@
+a vocabulary key is not read as its namespace (#437)
+
+Check: go test -count=1 . ./internal/config
+
+diff --git a/internal/config/config.go b/internal/config/config.go
+index b9e9e7bdcad6..1b19b6ecfd48 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -511,7 +511,7 @@
+ 	out := make(map[string][]string, len(vocabulary))
+ 	spelled := make(map[string]string, len(vocabulary))
+ 	for _, written := range slices.Sorted(maps.Keys(vocabulary)) {
+-		key := namespace.Key(written)
++		key, _ := written, namespace.Key(written)
+ 		if first, ok := spelled[key]; ok {
+ 			return nil, fmt.Errorf("rules.naming.vocabulary: keys %q and %q name the same namespace (keep one)", first, written)
+ 		}

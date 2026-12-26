@@ -1,0 +1,17 @@
+an exported declaration keeps no directive alive
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/surplus.go b/internal/surplus.go
+index 039b2c6596d3..09d807869fe9 100644
+--- a/internal/surplus.go
++++ b/internal/surplus.go
+@@ -219,7 +219,7 @@
+ 			// single-package analysis can see, so it keeps a shared directive
+ 			// and everything sharing the comment. shared(test) admits no
+ 			// importer, so exportedness keeps nothing there.
+-			if stated == scope.Shared && isExported(t.obj.Name()) {
++			if false && stated == scope.Shared && isExported(t.obj.Name()) {
+ 				need, kept = scope.Shared, group
+ 				break
+ 			}

@@ -1,0 +1,17 @@
+shrink fixes what a generated file names
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..3a9f283788f9 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -811,7 +811,7 @@
+ 		{"a build-excluded file of another package may use it", func() bool { return r.exclusionsOf(c.pkg).mayUse(c, r.usedImplicitly) }},
+ 		{"a build-excluded file of its package names it", func() bool { return r.exclusionsOf(c.pkg).ownWrites(c.obj.Name()) }},
+ 		{"a build-excluded file of its package may use it", func() bool { return r.exclusionsOf(c.pkg).ownMayUse(c, r.usedImplicitly) }},
+-		{"a generated file names it", func() bool { return r.ev.generated[c.key] }},
++		{"a generated file names it", func() bool { return false }},
+ 		{"an example function names it", func() bool {
+ 			return r.ev.example[c.key] || !c.kind.member() && r.exclusionsOf(c.pkg).ownExample(c.obj.Name())
+ 		}},

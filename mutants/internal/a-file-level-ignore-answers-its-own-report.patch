@@ -1,0 +1,17 @@
+a file-level ignore answers its own report
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/ignore.go b/internal/ignore.go
+index e00a82bbd7d5..c55fc9b49f89 100644
+--- a/internal/ignore.go
++++ b/internal/ignore.go
+@@ -288,7 +288,7 @@
+ 	}
+ 	hit := false
+ 	for _, ig := range fi.ignores {
+-		if ig.Pos != p.Pos && ig.Covers(p.Rule) {
++		if ig.Covers(p.Rule) {
+ 			c.siteOfIgnore(ig).used = true
+ 			hit = true
+ 		}

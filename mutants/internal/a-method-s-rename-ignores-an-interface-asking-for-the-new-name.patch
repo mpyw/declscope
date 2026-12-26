@@ -1,0 +1,17 @@
+a method's rename ignores an interface asking for the new name
+
+Check: go test -count=1 -run TestRenameSelections ./internal
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..0f9cb9c0da0d 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -329,7 +329,7 @@
+ 		// An interface method is asked for by its own interface, so a
+ 		// receiver that names no type is never reached in practice.
+ 		owner := namedOriginForRename(recv.Type())
+-		if rs.asked[obj.Name()] || rs.asked[newName] || owner == nil || rs.selects(owner, pass.Pkg, newName) {
++		if rs.asked[obj.Name()] || owner == nil || rs.selects(owner, pass.Pkg, newName) {
+ 			return false
+ 		}
+ 		// An embedding promotes the method whatever name the field is

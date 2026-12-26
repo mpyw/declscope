@@ -1,0 +1,18 @@
+shrink reads no escape into an interface
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..6458c1cb2d4b 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -751,8 +751,7 @@
+ 		// A value of it escapes into an interface, where fmt, encoding/json
+ 		// and reflect find methods and fields at run time, and %T prints a
+ 		// type's name. A method escapes with its owner.
+-		func() bool { return ev.escaped[key] },
+-		func() bool { return c.kind == kindMethod && ev.escaped[keyOf(r.mod.Fset, c.owner)] },
++		func() bool { return false },
+ 		// A build-excluded file of another package writes pkg.Name.
+ 		func() bool { return !c.kind.member() && r.exclusionsOf(c.pkg).qualifies(c) },
+ 	}

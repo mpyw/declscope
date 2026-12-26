@@ -925,7 +925,7 @@ func TestRenameSelectionsPBT(t *testing.T) {
 
 // TestRenameSelectionsGeneratorCoverage pins the generator's shape distribution
 // against a deterministic seed corpus so coverage floors never flake under
-// rapid's random seeds or produce false catches in mutation controls.
+// rapid's random seeds or produce false catches of the bugs in mutants/.
 func TestRenameSelectionsGeneratorCoverage(t *testing.T) {
 	const corpus = 200
 	dir := t.TempDir()

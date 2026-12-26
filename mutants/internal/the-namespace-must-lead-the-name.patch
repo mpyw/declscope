@@ -1,0 +1,17 @@
+the namespace must lead the name
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..6866fb11e6b2 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -451,7 +451,7 @@
+ 		return false
+ 	}
+ 	name := t.obj.Name()
+-	if namespace.Contains(name, t.file.ns) {
++	if strings.HasPrefix(strings.ToLower(name), strings.ToLower(t.file.ns)) {
+ 		return false
+ 	}
+ 	// A configured vocabulary word carries the namespace the way its own

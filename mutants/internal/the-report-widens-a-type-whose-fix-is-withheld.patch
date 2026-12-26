@@ -1,0 +1,17 @@
+the report widens a type whose fix is withheld
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/report.go b/internal/report.go
+index 7d2dc691fff1..73f2e24a1c03 100644
+--- a/internal/report.go
++++ b/internal/report.go
+@@ -91,7 +91,7 @@
+ 			if opts.Baseline.Has(f.key(pass, t)) {
+ 				continue
+ 			}
+-			if f.widens(t) {
++			if f.rule == rule.Boundary && t.kind == kindType {
+ 				widened[t.obj] = f.insert
+ 			}
+ 			p.findings = append(p.findings, f)

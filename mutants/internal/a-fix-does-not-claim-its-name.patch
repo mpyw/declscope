@@ -1,0 +1,16 @@
+a fix does not claim its name
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..4453ca84c2f2 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -89,7 +89,6 @@
+ 	if !c.safeToRename(pass, t, newName) {
+ 		return analysis.SuggestedFix{}, false
+ 	}
+-	c.reserveForRename(newName)
+ 	edits := make([]analysis.TextEdit, 0, len(idents))
+ 	for _, id := range idents {
+ 		edits = append(edits, analysis.TextEdit{Pos: id.Pos(), End: id.End(), NewText: []byte(newName)})

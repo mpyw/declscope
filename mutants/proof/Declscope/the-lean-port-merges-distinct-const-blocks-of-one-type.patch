@@ -1,0 +1,18 @@
+the Lean port merges distinct const blocks of one type
+
+Check: cd proof && lake build Declscope
+Expect: error: Declscope/ShrinkSettle\.lean:\d+:\d+: unsolved goals
+
+diff --git a/proof/Declscope/ShrinkSettle.lean b/proof/Declscope/ShrinkSettle.lean
+index 5eb9ba02019b..9be5d436b5a8 100644
+--- a/proof/Declscope/ShrinkSettle.lean
++++ b/proof/Declscope/ShrinkSettle.lean
+@@ -638,7 +638,7 @@
+     | .value, some s =>
+       (P.isType s.typ && out s.typ) ||
+         (List.range P.length).any fun e =>
+-          e != c && (P[e]?.map fun d' => d'.set.any (·.id == s.id)).getD false && !U e
++          e != c && (P[e]?.map fun d' => d'.set.any (·.typ == s.typ)).getD false && !U e
+     | _, _ => false
+   | none => false
+ 

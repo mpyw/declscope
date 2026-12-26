@@ -1,0 +1,17 @@
+a member is fixed beside its widened type
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/report.go b/internal/report.go
+index 7d2dc691fff1..e9ea933c84b8 100644
+--- a/internal/report.go
++++ b/internal/report.go
+@@ -59,7 +59,7 @@
+ 	if f.rule != rule.Boundary || !t.contained || t.ownerObj == nil {
+ 		return false
+ 	}
+-	if to, ok := widened[t.ownerObj]; ok && f.insert <= to {
++	if to, ok := widened[t.ownerObj]; false && ok && f.insert <= to {
+ 		return true
+ 	}
+ 	owner := c.byObj[t.ownerObj]

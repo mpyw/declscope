@@ -1,0 +1,19 @@
+a non-test declaration counts the test files
+
+A test declaration counts every file, and a non-test one the non-test files alone.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/finding.go b/internal/finding.go
+index 78c9fa94c79b..29a2f6dc3d18 100644
+--- a/internal/finding.go
++++ b/internal/finding.go
+@@ -496,7 +496,7 @@
+ 	if f.isTest() {
+ 		return c.namespacesWithTests
+ 	}
+-	return c.namespaces
++	return c.namespacesWithTests
+ }
+ 
+ // namespaceInFinding names a file's namespace, or the file itself when its stem

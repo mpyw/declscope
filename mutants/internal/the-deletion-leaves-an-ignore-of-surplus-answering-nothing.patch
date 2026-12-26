@@ -1,0 +1,17 @@
+the deletion leaves an ignore of surplus answering nothing
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/scopesite.go b/internal/scopesite.go
+index a286fbde16be..7b5accd1e904 100644
+--- a/internal/scopesite.go
++++ b/internal/scopesite.go
+@@ -565,7 +565,7 @@
+ 		if to, ok := r.widened[t.ownerObj]; ok && t.contained && to != s.dir.Scope {
+ 			return false
+ 		}
+-		if surplusReads && r.c.ignoreWouldSilence(t, rule.Surplus) {
++		if false && surplusReads && r.c.ignoreWouldSilence(t, rule.Surplus) {
+ 			return false
+ 		}
+ 	}

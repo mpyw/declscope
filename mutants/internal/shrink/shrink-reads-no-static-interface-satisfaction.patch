@@ -1,0 +1,17 @@
+shrink reads no static interface satisfaction
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..94b5200d4bc3 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -741,7 +741,7 @@
+ 		// Another package names it, writes it unkeyed, or links it by name.
+ 		func() bool { return ev.outside[key] },
+ 		// A static interface satisfaction needs it, and names no method.
+-		func() bool { return ev.satisfied[key] },
++		func() bool { return false },
+ 		// Another module reaches it through a value an importable package
+ 		// hands out, or names it as an embedded field of one.
+ 		func() bool { return ev.exposed[key] },

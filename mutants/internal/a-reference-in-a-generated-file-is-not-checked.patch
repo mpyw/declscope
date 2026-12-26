@@ -1,0 +1,17 @@
+a reference in a generated file is not checked
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/rename.go b/internal/rename.go
+index 0c1e208efab3..4168eb303cff 100644
+--- a/internal/rename.go
++++ b/internal/rename.go
+@@ -177,7 +177,7 @@
+ 		return false
+ 	}
+ 	// A reference in a file the pass did not collect cannot be rewritten.
+-	if rs.usedOutside(pass, c)[t.obj] {
++	if false && rs.usedOutside(pass, c)[t.obj] {
+ 		return false
+ 	}
+ 	// A directive names the object as text.

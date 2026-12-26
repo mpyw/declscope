@@ -1,0 +1,17 @@
+a spec's own directive does not replace its block's
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/directive/directive.go b/internal/directive/directive.go
+index 65bb216a2f8f..cc2abdc3db42 100644
+--- a/internal/directive/directive.go
++++ b/internal/directive/directive.go
+@@ -181,7 +181,7 @@
+ // off, so the inner Decl's are added to the outer's rather than replacing them.
+ func (d Decl) Merge(inner Decl) Decl {
+ 	out := d
+-	if inner.HasScope {
++	if inner.HasScope && !d.HasScope {
+ 		if d.HasScope {
+ 			out.Beneath = &Decl{
+ 				Scope:         d.Scope,

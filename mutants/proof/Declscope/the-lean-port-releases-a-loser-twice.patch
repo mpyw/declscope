@@ -1,0 +1,18 @@
+the Lean port releases a loser twice
+
+Check: cd proof && lake build Declscope
+Expect: error: Declscope/ShrinkClaim\.lean:\d+:\d+: unsolved goals
+
+diff --git a/proof/Declscope/ShrinkClaim.lean b/proof/Declscope/ShrinkClaim.lean
+index 28a2d82b44f6..ba2de4791a6e 100644
+--- a/proof/Declscope/ShrinkClaim.lean
++++ b/proof/Declscope/ShrinkClaim.lean
+@@ -111,7 +111,7 @@
+   if !pass.2.isEmpty then
+     some ⟨tab n fun i => s.lost i || pass.2.contains i, s.firstL⟩
+   else
+-    match (List.range n).find? fun i => s.lost i && !s.first i && free n clash (getAt FL) i with
++    match (List.range n).find? fun i => s.lost i && free n clash (getAt FL) i with
+     | some i => some ⟨tab n fun j => s.lost j && j != i, tab n fun j => s.first j || j == i⟩
+     | none => none
+ 

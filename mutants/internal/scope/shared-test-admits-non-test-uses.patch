@@ -1,0 +1,19 @@
+shared(test) admits non-test uses
+
+The rules of //declscope:shared(test) (#471).
+
+Check: go test -count=1 -run 'SharedTest|Scope|Whole|Converge' . ./internal ./internal/scope ./internal/directive
+
+diff --git a/internal/scope/scope.go b/internal/scope/scope.go
+index 2017f4bbdaa5..9b8ce1ee7367 100644
+--- a/internal/scope/scope.go
++++ b/internal/scope/scope.go
+@@ -58,7 +58,7 @@
+ 	case Private:
+ 		return u.SameNamespace
+ 	case SharedTest:
+-		return u.SameNamespace || u.Test
++		return true
+ 	case Shared:
+ 		return true
+ 	default:

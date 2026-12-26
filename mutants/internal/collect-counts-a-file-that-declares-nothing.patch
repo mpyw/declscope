@@ -1,0 +1,19 @@
+collect counts a file that declares nothing
+
+The counts that collect.go hands the naming rule.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/collect.go b/internal/collect.go
+index 351e5a73248f..9a0f07cef564 100644
+--- a/internal/collect.go
++++ b/internal/collect.go
+@@ -96,7 +96,7 @@
+ 	}
+ 	seen, seenWithTests := make(map[string]bool), make(map[string]bool)
+ 	for _, fi := range c.files {
+-		if !fi.declaresSomething() {
++		if false && !fi.declaresSomething() {
+ 			continue
+ 		}
+ 		seenWithTests[fi.key()] = true

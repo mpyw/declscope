@@ -1,0 +1,21 @@
+collect counts no test file with the test files
+
+The counts that collect.go hands the naming rule.
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/collect.go b/internal/collect.go
+index 351e5a73248f..21222a80526a 100644
+--- a/internal/collect.go
++++ b/internal/collect.go
+@@ -99,9 +99,9 @@
+ 		if !fi.declaresSomething() {
+ 			continue
+ 		}
+-		seenWithTests[fi.key()] = true
+ 		if !fi.isTest() {
+ 			seen[fi.key()] = true
++			seenWithTests[fi.key()] = true
+ 		}
+ 	}
+ 	c.namespaces, c.namespacesWithTests = len(seen), len(seenWithTests)

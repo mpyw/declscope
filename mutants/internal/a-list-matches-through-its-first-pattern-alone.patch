@@ -1,0 +1,17 @@
+a list matches through its first pattern alone
+
+Check: go test -count=1 . ./internal ./internal/directive ./internal/rule
+
+diff --git a/internal/filter.go b/internal/filter.go
+index edb15fcb19b4..81fbd2d3e270 100644
+--- a/internal/filter.go
++++ b/internal/filter.go
+@@ -164,7 +164,7 @@
+ //declscope:shared
+ func filterMatches(ms []filterMatcher, path string) bool {
+ 	resolved, tried := "", false
+-	for _, m := range ms {
++	for _, m := range ms[:min(1, len(ms))] {
+ 		if m.match(path) {
+ 			return true
+ 		}

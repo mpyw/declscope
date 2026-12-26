@@ -1,0 +1,17 @@
+shrink reads no pkg.Name in a left-out file
+
+Check: go test -count=1 ./internal/shrink
+
+diff --git a/internal/shrink/shrink.go b/internal/shrink/shrink.go
+index b53d1b13b3b6..445372d8f62c 100644
+--- a/internal/shrink/shrink.go
++++ b/internal/shrink/shrink.go
+@@ -754,7 +754,7 @@
+ 		func() bool { return ev.escaped[key] },
+ 		func() bool { return c.kind == kindMethod && ev.escaped[keyOf(r.mod.Fset, c.owner)] },
+ 		// A build-excluded file of another package writes pkg.Name.
+-		func() bool { return !c.kind.member() && r.exclusionsOf(c.pkg).qualifies(c) },
++		func() bool { return false },
+ 	}
+ 	return slices.ContainsFunc(uses, func(used func() bool) bool { return used() })
+ }
